@@ -8,3 +8,6 @@ rustflags = ["-C", "link-arg=/STACK:8000000"]
 rustflags = ["-C", "link-arg=/STACK:8000000"]
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "link-arg=-Wl,--stack,8000000"]
+[target.aarch64-linux-android]
+# Align ELF PT_LOAD segments to 16 KB for Android 15+ 16 KB page-size devices.
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
