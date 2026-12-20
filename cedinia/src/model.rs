@@ -92,6 +92,7 @@ pub(crate) fn build_gallery_groups(items: &[FileItem], placeholder: &slint::Imag
 
 pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &std::collections::HashSet<String>) {
     let groups = win.get_similar_images_groups();
+    let old_flat = win.get_similar_images_model();
     let mut new_groups: Vec<SimilarGroupCard> = Vec::new();
     let mut new_flat: Vec<FileEntry> = Vec::new();
 
@@ -125,13 +126,17 @@ pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &st
 
             let mut final_items: Vec<SimilarImageItem> = Vec::new();
             for mut item in surviving {
+                let old_val_int = usize::try_from(item.flat_idx)
+                    .ok()
+                    .and_then(|idx| old_flat.row_data(idx))
+                    .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
                 item.flat_idx = new_flat.len() as i32;
                 new_flat.push(FileEntry {
                     checked: false,
                     is_header: false,
-                    is_reference: false,
+                    is_reference: item.is_reference,
                     val_str: item.val_str.clone(),
-                    val_int: ModelRc::new(VecModel::from(Vec::new())),
+                    val_int: old_val_int,
                 });
                 final_items.push(item);
             }

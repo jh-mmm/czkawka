@@ -203,6 +203,14 @@ fn build_scan_request(
         ActiveTool::EmptyFolders => ScanRequest::EmptyFolders { dirs, filters },
         ActiveTool::SimilarImages => {
             let s = win.global::<SimilarImagesSettings>();
+            let hash_opt = StringComboBoxItems::value_from_idx(
+                &items.hash_alg,
+                s.get_hash_alg_idx(),
+                crate::settings::gui_settings_values::HashAlgOption {
+                    alg: HashAlg::Median,
+                    use_dct: true,
+                },
+            );
             ScanRequest::SimilarImages {
                 dirs,
                 similarity_preset: StringComboBoxItems::value_from_idx(
@@ -211,11 +219,12 @@ fn build_scan_request(
                     SimilarityPreset::Medium,
                 ),
                 hash_size: StringComboBoxItems::value_from_idx(&items.hash_size, s.get_hash_size_idx(), 16),
-                hash_alg: StringComboBoxItems::value_from_idx(&items.hash_alg, s.get_hash_alg_idx(), HashAlg::Mean),
+                hash_alg: hash_opt.alg,
+                use_dct: hash_opt.use_dct,
                 image_filter: StringComboBoxItems::value_from_idx(
                     &items.image_filter,
                     s.get_image_filter_idx(),
-                    FilterType::Triangle,
+                    FilterType::Lanczos3,
                 ),
                 geometric_invariance: StringComboBoxItems::value_from_idx(
                     &items.image_geometric_invariance,

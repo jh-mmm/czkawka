@@ -21,12 +21,13 @@ use crate::common::{bk_tree::BKTree, model::FileEntry, tool_data::CommonToolData
 
 type ImHash = Vec<u8>;
 
-// 40 is a little useless in 8 similarity - but this value is kept to simplify harder Krokiet max value calculations
+// Proportional Hamming distance thresholds across hash sizes (64 / 256 / 1024 / 4096 bits):
+// VeryHigh (~1.2-1.6%), High (~3.1%), Medium (~6.25%), Small (~10.9%), VerySmall (~17.2%), Minimal (~25%)
 pub const SIMILAR_VALUES: [[u32; 6]; 4] = [
-    [1, 2, 5, 7, 14, 40],    // 8
-    [2, 5, 15, 30, 40, 40],  // 16
-    [4, 10, 20, 40, 40, 40], // 32
-    [6, 20, 40, 40, 40, 40], // 64
+    [1, 2, 4, 7, 11, 16],           // 8
+    [3, 8, 16, 28, 44, 64],         // 16
+    [12, 32, 64, 112, 176, 256],    // 32
+    [48, 128, 256, 448, 704, 1024], // 64
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ pub struct ImagesEntry {
     pub modified_date: u64,
     pub hashes: Vec<ImHash>,
     pub difference: u32,
+    #[serde(skip)]
+    pub hash_signature: u64,
 }
 
 impl ResultEntry for ImagesEntry {
@@ -62,6 +65,7 @@ impl FileEntry {
             height: 0,
             hashes: Vec::new(),
             difference: 0,
+            hash_signature: 0,
         }
     }
 }
@@ -121,6 +125,7 @@ pub struct SimilarImagesParameters {
     pub exclude_images_with_same_size: bool,
     pub exclude_images_with_same_resolution: bool,
     pub geometric_invariance: GeometricInvariance,
+    pub use_dct: bool,
 }
 
 impl SimilarImagesParameters {
@@ -142,7 +147,13 @@ impl SimilarImagesParameters {
             exclude_images_with_same_size,
             exclude_images_with_same_resolution,
             geometric_invariance,
+            use_dct: false,
         }
+    }
+
+    pub const fn with_dct(mut self, use_dct: bool) -> Self {
+        self.use_dct = use_dct;
+        self
     }
 }
 

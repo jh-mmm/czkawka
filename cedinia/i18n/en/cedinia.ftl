@@ -152,7 +152,7 @@ settings_hash_size_desc = Larger size means fewer false positives but also fewer
 settings_hash_alg = Hash algorithm
 settings_image_filter = Resize filter
 settings_geometric_invariance = Geometric invariance
-settings_ignore_same_size = Ignore images with the same dimensions
+settings_ignore_same_size = Ignore images with the same file size
 settings_gallery_image_fit_cover = Gallery: crop to square
 settings_gallery_image_fit_cover_desc = Fill the tile; disable to keep original aspect ratio
 settings_big_files_header = BIGGEST FILES
@@ -311,6 +311,7 @@ confirm_rename_items = Are you sure you want to rename { $n } selected files?
 # Combo-box option labels (translatable display names)
 option_search_mode_biggest = Biggest
 option_search_mode_smallest = Smallest
+option_similarity_original = Original
 option_similarity_very_high = V.High
 option_similarity_high = High
 option_similarity_medium = Medium
@@ -371,4 +372,8 @@ compare_mode_split = Split
 compare_mode_overlay = Overlay
 compare_mode_diff = Diff
 compare_res_mismatch = Different resolutions - diff may be inaccurate
+ignore_label = Ignore
+settings_ignored_groups = Ignored similar groups
+settings_ignored_groups_desc = Reappear automatically if files or hashes change
+settings_clear_ignored_groups = Clear
 

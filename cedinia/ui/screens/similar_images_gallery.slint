@@ -15,6 +15,31 @@ import { DeselectionMenuSheet } from "../components/deselection_menu_sheet.slint
 import { Translations } from "../globals/translations.slint";
 import { ListView } from "std-widgets.slint";
 
+component GroupIgnoreBtn inherits Rectangle {
+    in property <int> group_idx;
+
+    height: 28px;
+    width: lbl.preferred-width + 20px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: CediniaColors.fg_on_accent.with-alpha(0.35);
+    background: ta.has-hover ? CediniaColors.accent.darker(0.22) : CediniaColors.accent.darker(0.12);
+    animate background { duration: 80ms; }
+
+    ta := TouchArea {
+        clicked => { AppState.ignore_similar_group(root.group_idx); }
+    }
+
+    lbl := Text {
+        text: Translations.ignore_label_text;
+        color: CediniaColors.fg_on_accent;
+        font-size: Fonts.caption;
+        font-weight: Fonts.bold;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment:   TextVerticalAlignment.center;
+    }
+}
+
 component GroupCompareBtn inherits Rectangle {
     in property <int> group_idx;
 
@@ -353,18 +378,25 @@ export component SimilarImagesGallery {
                     border-radius: 8px;
                     background: CediniaColors.accent.with-alpha(0.85);
 
-                    // Group label (leaves room for the Compare button on the right)
+                    // Group label (leaves room for Ignore and Compare buttons on the right)
                     Text {
                         x: 12px;
                         y: 0px;
                         height: parent.height;
-                        width: parent.width - 24px - compare_btn.width - 8px;
+                        width: max(0px, parent.width - 24px - compare_btn.width - ignore_btn.width - 14px);
                         text: group.label;
                         color: CediniaColors.fg_on_accent;
                         font-size: Fonts.body_lg;
                         font-weight: Fonts.bold;
                         vertical-alignment: TextVerticalAlignment.center;
                         overflow: TextOverflow.elide;
+                    }
+
+                    // Ignore button (immediately to the left of Compare button)
+                    ignore_btn := GroupIgnoreBtn {
+                        group_idx: group_idx;
+                        x: compare_btn.x - self.width - 6px;
+                        y: (parent.height - self.height) / 2;
                     }
 
                     // Compare button (right-aligned inside the header)

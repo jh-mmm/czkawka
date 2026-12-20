@@ -23,8 +23,10 @@ pub enum IntDataSimilarImages {
     Width = INT_BASE_COUNT,
     Height,
     Diff,
+    HashSigHi,
+    HashSigLo,
 }
-pub const MAX_INT_DATA_SIMILAR_IMAGES: usize = IntDataSimilarImages::Diff as usize + 1;
+pub const MAX_INT_DATA_SIMILAR_IMAGES: usize = IntDataSimilarImages::HashSigLo as usize + 1;
 
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

@@ -247,6 +247,7 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
     similarity_preset: czkawka_core::tools::similar_images::SimilarityPreset,
     hash_size: u8,
     hash_alg: czkawka_core::re_exported::HashAlg,
+    use_dct: bool,
     image_filter: czkawka_core::re_exported::FilterType,
     geometric_invariance: czkawka_core::tools::similar_images::GeometricInvariance,
     ignore_same_size: bool,
@@ -257,8 +258,18 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
     scan_id: u32,
 ) -> Vec<FileItem> {
     use czkawka_core::tools::similar_images::{
-        ImagesEntry, SimilarImages, SimilarImagesParameters, return_similarity_from_similarity_preset,
+        ImagesEntry, SimilarImages, SimilarImagesParameters,
+        core::get_similar_images_cache_file_with_dct, return_similarity_from_similarity_preset,
     };
+    let hash_config = get_similar_images_cache_file_with_dct(
+        hash_size,
+        hash_alg,
+        image_filter,
+        geometric_invariance,
+        use_dct,
+    );
+    crate::ignored_similar_images::set_last_hash_config(hash_config.clone());
+
     let max_diff = return_similarity_from_similarity_preset(similarity_preset, hash_size);
     let (ptx, fwd) = spawn_progress_forwarder(Arc::clone(handler), scan_id);
     let params = SimilarImagesParameters::new(
@@ -269,7 +280,8 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
         ignore_same_size,
         ignore_same_resolution,
         geometric_invariance,
-    );
+    )
+    .with_dct(use_dct);
     let mut tool = SimilarImages::new(params);
     tool.set_included_paths(dirs);
     apply_filters(&mut tool, filters);
@@ -287,6 +299,8 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
     } else {
         tool.get_similar_images().iter().cloned().map(|g| (None, g)).collect()
     };
+
+    groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config);
 
     groups.sort_by_key(|(ref_img, imgs)| {
         let total: u64 = imgs.iter().map(|i| i.size).sum::<u64>() + ref_img.as_ref().map_or(0, |i| i.size);
@@ -308,6 +322,7 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
             let dims = format!("{}x{}  Δ{}", img.width, img.height, img.difference);
             let (mod_hi, mod_lo) = size_to_hi_lo(img.modified_date);
             let (size_hi, size_lo) = size_to_hi_lo(img.size);
+            let (hash_hi, hash_lo) = size_to_hi_lo(img.hash_signature);
             let val_str: [String; MAX_STR_DATA_SIMILAR_IMAGES] = [
                 file_name(&img.path),
                 parent_str(&img.path),
@@ -323,6 +338,8 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
                 img.width as i32,
                 img.height as i32,
                 img.difference as i32,
+                hash_hi,
+                hash_lo,
             ];
             FileItem {
                 is_header: false,

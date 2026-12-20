@@ -36,20 +36,20 @@ export global DuplicateSettings {
 
 
 export global SimilarImagesSettings {
-    in-out property <int>    similarity_preset:       2;
+    in-out property <int>    similarity_preset:       3;
     in-out property <string> similarity_preset_value: "medium";
-    in-out property <[string]> similarity_preset_options: ["V.High", "High", "Medium", "Low", "V.Low", "Min."];
+    in-out property <[string]> similarity_preset_options: ["Original", "V.High", "High", "Medium", "Low", "V.Low", "Min"];
 
     in-out property <int>    hash_size_idx:           1;
     in-out property <string> hash_size_value:         "16";
     in-out property <[string]> hash_size_options:     ["8", "16", "32", "64"];
 
     in-out property <int>    hash_alg_idx:            0;
-    in-out property <string> hash_alg_value:          "mean";
-    in-out property <[string]> hash_alg_options:      ["Mean", "Gradient", "D.Grad.", "V.Grad.", "Median", "Blockhash"];
+    in-out property <string> hash_alg_value:          "phash";
+    in-out property <[string]> hash_alg_options:      ["pHash", "D.Grad.", "Gradient", "Blockhash", "Mean", "V.Grad.", "Median"];
 
-    in-out property <int>    image_filter_idx:        1;
-    in-out property <string> image_filter_value:      "triangle";
+    in-out property <int>    image_filter_idx:        4;
+    in-out property <string> image_filter_value:      "lanczos3";
     in-out property <[string]> image_filter_options:  ["Nearest", "Triangle", "CatmullRom", "Gaussian", "Lanczos3"];
 
     in-out property <int>    geometric_invariance_idx:       0;
@@ -59,6 +59,7 @@ export global SimilarImagesSettings {
     in-out property <bool>   ignore_same_size:        false;
     in-out property <bool>   ignore_same_resolution:  false;
     in-out property <bool>   gallery_image_fit_cover: true;
+    in-out property <int>    ignored_groups_count:    0;
 }
 
 
@@ -294,4 +295,6 @@ export global AppState {
     callback compare_swap();
     callback compare_cancel_load();
     callback compare_compute_diff();
+    callback ignore_similar_group(int);        // group_idx in similar_images_groups
+    callback clear_ignored_similar_groups();
 }

@@ -100,21 +100,45 @@ export component ImageCompareOverlay inherits Rectangle {
 
                 // Prev group (far left)
                 CompareIconBtn {
-                    icon: @image-url("../../../krokiet/icons/krokiet_compare_prev.svg");
+                    icon: @image-url("../../icons/krokiet_compare_prev.svg");
                     clicked => { AppState.compare_prev_group(); }
                 }
 
                 Rectangle { horizontal-stretch: 1.0; }
 
+                // Ignore current group (left of center compare controls)
+                Rectangle {
+                    width: ignore_lbl.preferred-width + 20px;
+                    height: 44px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: CediniaColors.border;
+                    background: ignore_ta.has-hover ? CediniaColors.bg_surface.brighter(0.12) : CediniaColors.bg_surface;
+                    animate background { duration: 100ms; }
+
+                    ignore_ta := TouchArea {
+                        clicked => { AppState.ignore_similar_group(AppState.compare_current_group_idx); }
+                    }
+
+                    ignore_lbl := Text {
+                        text: Translations.ignore_label_text;
+                        color: CediniaColors.text_primary;
+                        font-size: Fonts.caption;
+                        font-weight: Fonts.bold;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
+
                 // Swap
                 CompareIconBtn {
-                    icon: @image-url("../../../krokiet/icons/krokiet_compare_swap.svg");
+                    icon: @image-url("../../icons/krokiet_compare_swap.svg");
                     clicked => { AppState.compare_swap(); }
                 }
 
                 // Close / Back (center, blue)
                 CompareIconBtn {
-                    icon:      @image-url("../../../krokiet/icons/krokiet_compare_back.svg");
+                    icon:      @image-url("../../icons/krokiet_compare_back.svg");
                     close_btn: true;
                     clicked => {
                         AppState.compare_visible = false;
@@ -125,7 +149,7 @@ export component ImageCompareOverlay inherits Rectangle {
 
                 // Info toggle
                 CompareIconBtn {
-                    icon:   @image-url("../../../krokiet/icons/krokiet_info.svg");
+                    icon:   @image-url("../../icons/krokiet_info.svg");
                     active: root.info_visible;
                     clicked => { root.info_visible = !root.info_visible; }
                 }
@@ -134,7 +158,7 @@ export component ImageCompareOverlay inherits Rectangle {
 
                 // Next group (far right)
                 CompareIconBtn {
-                    icon: @image-url("../../../krokiet/icons/krokiet_compare_next.svg");
+                    icon: @image-url("../../icons/krokiet_compare_next.svg");
                     clicked => { AppState.compare_next_group(); }
                 }
             }

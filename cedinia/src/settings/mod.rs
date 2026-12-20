@@ -39,10 +39,10 @@ fn default_language() -> String {
     "auto".to_string()
 }
 fn default_hash_alg() -> String {
-    "mean".to_string()
+    "phash".to_string()
 }
 fn default_image_filter() -> String {
-    "triangle".to_string()
+    "lanczos3".to_string()
 }
 fn default_geometric_invariance() -> String {
     "off".to_string()
@@ -108,7 +108,7 @@ pub struct CediniaSettings {
     pub similar_images_ignore_same_size: bool,
     #[serde(default)]
     pub similar_images_ignore_same_resolution: bool,
-    #[serde(default)]
+    #[serde(default = "ttrue")]
     pub gallery_image_fit_cover: bool,
 
     #[serde(default = "default_search_mode")]

@@ -10,6 +10,7 @@ mod file_actions;
 #[cfg(target_os = "android")]
 mod file_picker_android;
 mod file_search;
+mod ignored_similar_images;
 pub mod localizer_cedinia;
 mod model;
 mod notifications;

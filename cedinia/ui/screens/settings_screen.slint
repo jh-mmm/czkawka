@@ -431,6 +431,50 @@ export component SettingsScreen {
                     }
                     Divider {}
 
+                    Rectangle {
+                        height: max(60px, ignored_col.preferred-height + 16px);
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            alignment: LayoutAlignment.space-between;
+
+                            ignored_col := VerticalLayout {
+                                horizontal-stretch: 1.0;
+                                spacing: 2px;
+                                alignment: LayoutAlignment.center;
+
+                                Text {
+                                    text: Translations.settings_ignored_groups_text + ": " + SimilarImagesSettings.ignored_groups_count;
+                                    color: CediniaColors.text_primary;
+                                    font-size: Fonts.body_lg;
+                                    font-weight: Fonts.semibold;
+                                    overflow: TextOverflow.elide;
+                                }
+                                Text {
+                                    text: Translations.settings_ignored_groups_desc_text;
+                                    color: CediniaColors.text_secondary;
+                                    font-size: Fonts.caption;
+                                    wrap: TextWrap.word-wrap;
+                                }
+                            }
+
+                            TouchButton {
+                                label: Translations.settings_clear_ignored_groups_text;
+                                min_h: 36px;
+                                enabled: SimilarImagesSettings.ignored_groups_count > 0;
+                                bg: CediniaColors.bg_surface;
+                                fg: CediniaColors.text_primary;
+                                clicked => { AppState.clear_ignored_similar_groups(); }
+                            }
+                        }
+                    }
+                    Divider {}
+
 
                     ToolGroupHeader { label: Translations.settings_big_files_header_text; icon: Icons.archive; }
 

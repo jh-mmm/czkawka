@@ -1,0 +1,452 @@
+use std::{
+    collections::HashSet,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::UNIX_EPOCH,
+};
+
+use czkawka_core::{
+    common::config_cache_path::get_config_cache_path,
+    tools::similar_images::ImagesEntry,
+};
+use log::{error, info, warn};
+use serde::{Deserialize, Serialize};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::{
+    AppState, FileEntry, MainWindow, SimilarGroupCard, SimilarImageItem, SimilarImagesSettings,
+    common::{INT_IDX_MOD_HI, INT_IDX_MOD_LO, INT_IDX_SIZE_HI, INT_IDX_SIZE_LO, IntDataSimilarImages},
+};
+
+const IGNORED_FILE_NAME: &str = "cedinia_ignored_similar_images.json";
+
+static LAST_HASH_CONFIG: Mutex<String> = Mutex::new(String::new());
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoredImageMember {
+    pub path: String,
+    pub size: u64,
+    pub modified_date: u64,
+    pub hash_signature: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoredSimilarGroup {
+    pub members: Vec<IgnoredImageMember>,
+    #[serde(default)]
+    pub hash_config: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IgnoredSimilarStore {
+    #[serde(default)]
+    pub groups: Vec<IgnoredSimilarGroup>,
+}
+
+pub fn set_last_hash_config(config: String) {
+    if let Ok(mut guard) = LAST_HASH_CONFIG.lock() {
+        *guard = config;
+    }
+}
+
+pub fn get_last_hash_config() -> String {
+    LAST_HASH_CONFIG
+        .lock()
+        .map_or_else(|_| String::new(), |g| g.clone())
+}
+
+fn get_ignored_file() -> Option<PathBuf> {
+    get_config_cache_path().map(|p| p.config_folder.join(IGNORED_FILE_NAME))
+}
+
+pub fn load_store() -> IgnoredSimilarStore {
+    let Some(path) = get_ignored_file() else {
+        return IgnoredSimilarStore::default();
+    };
+    if !path.exists() {
+        return IgnoredSimilarStore::default();
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(content) => match serde_json::from_str::<IgnoredSimilarStore>(&content) {
+            Ok(store) => store,
+            Err(e) => {
+                error!("Failed to parse ignored similar images {}: {e}", path.display());
+                IgnoredSimilarStore::default()
+            }
+        },
+        Err(e) => {
+            error!("Failed to read ignored similar images {}: {e}", path.display());
+            IgnoredSimilarStore::default()
+        }
+    }
+}
+
+pub fn save_store(store: &IgnoredSimilarStore) {
+    let Some(path) = get_ignored_file() else {
+        warn!("Config path unavailable; cannot save ignored similar images");
+        return;
+    };
+    if let Some(parent) = path.parent()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        error!("Failed to create config dir {}: {e}", parent.display());
+        return;
+    }
+    match serde_json::to_string_pretty(store) {
+        Ok(json) => {
+            let tmp = path.with_extension("json.tmp");
+            if let Err(e) = std::fs::write(&tmp, &json) {
+                error!("Failed to write temp ignored file {}: {e}", tmp.display());
+                return;
+            }
+            if let Err(e) = std::fs::rename(&tmp, &path) {
+                error!("Failed to rename temp ignored file {}: {e}", path.display());
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+        Err(e) => error!("Failed to serialize ignored similar images: {e}"),
+    }
+}
+
+pub fn ignored_groups_count() -> i32 {
+    load_store().groups.len() as i32
+}
+
+pub fn clear_ignored_groups() {
+    save_store(&IgnoredSimilarStore::default());
+    info!("Cleared all ignored similar image groups");
+}
+
+fn canonicalize_members(mut members: Vec<IgnoredImageMember>) -> Vec<IgnoredImageMember> {
+    members.sort_by(|a, b| a.path.cmp(&b.path));
+    members.dedup_by(|a, b| a.path == b.path);
+    members
+}
+
+fn members_from_scan_group(ref_img: Option<&ImagesEntry>, dup_imgs: &[ImagesEntry]) -> Vec<IgnoredImageMember> {
+    let mut members = Vec::with_capacity(dup_imgs.len() + usize::from(ref_img.is_some()));
+    if let Some(r) = ref_img {
+        members.push(IgnoredImageMember {
+            path: r.path.to_string_lossy().into_owned(),
+            size: r.size,
+            modified_date: r.modified_date,
+            hash_signature: r.hash_signature,
+        });
+    }
+    for img in dup_imgs {
+        members.push(IgnoredImageMember {
+            path: img.path.to_string_lossy().into_owned(),
+            size: img.size,
+            modified_date: img.modified_date,
+            hash_signature: img.hash_signature,
+        });
+    }
+    canonicalize_members(members)
+}
+
+fn is_stored_member_changed_on_disk(member: &IgnoredImageMember) -> bool {
+    match std::fs::metadata(Path::new(&member.path)) {
+        Ok(meta) => {
+            if meta.len() != member.size {
+                return true;
+            }
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+                && dur.as_secs() != member.modified_date
+            {
+                return true;
+            }
+            false
+        }
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    }
+}
+
+fn groups_match_unchanged(
+    stored: &IgnoredSimilarGroup,
+    scan_members: &[IgnoredImageMember],
+    scan_hash_config: &str,
+) -> bool {
+    if stored.members.len() != scan_members.len() {
+        return false;
+    }
+    let same_hash_config =
+        stored.hash_config.is_empty() || scan_hash_config.is_empty() || stored.hash_config == scan_hash_config;
+
+    stored.members.iter().zip(scan_members.iter()).all(|(s, c)| {
+        if s.path != c.path || s.size != c.size || s.modified_date != c.modified_date {
+            return false;
+        }
+        if same_hash_config && s.hash_signature != 0 && c.hash_signature != 0 && s.hash_signature != c.hash_signature {
+            return false;
+        }
+        true
+    })
+}
+
+/// Filters out previously ignored similar-image groups that have not changed,
+/// and automatically cancels (removes) any ignored group whose files were added,
+/// removed, modified, or whose cached hashes changed.
+pub fn filter_and_update_ignored_groups(
+    groups: Vec<(Option<ImagesEntry>, Vec<ImagesEntry>)>,
+    hash_config: &str,
+) -> Vec<(Option<ImagesEntry>, Vec<ImagesEntry>)> {
+    let mut store = load_store();
+    if store.groups.is_empty() {
+        return groups;
+    }
+
+    let mut indices_to_remove: HashSet<usize> = HashSet::new();
+    let mut store_dirty = false;
+
+    // 1. Automatically un-ignore any group whose member file was deleted or modified on disk.
+    for (idx, record) in store.groups.iter().enumerate() {
+        if record.members.len() < 2 || record.members.iter().any(is_stored_member_changed_on_disk) {
+            indices_to_remove.insert(idx);
+        }
+    }
+
+    let mut kept_groups = Vec::with_capacity(groups.len());
+
+    // 2. Match scanned groups against remaining valid ignored records.
+    for (ref_img, dup_imgs) in groups {
+        let scan_members = members_from_scan_group(ref_img.as_ref(), &dup_imgs);
+        let scan_paths: HashSet<&str> = scan_members.iter().map(|m| m.path.as_str()).collect();
+
+        let mut matched_idx: Option<usize> = None;
+        for (idx, record) in store.groups.iter().enumerate() {
+            if indices_to_remove.contains(&idx) {
+                continue;
+            }
+            let overlaps = record.members.iter().any(|m| scan_paths.contains(m.path.as_str()));
+            if !overlaps {
+                continue;
+            }
+            if groups_match_unchanged(record, &scan_members, hash_config) {
+                matched_idx = Some(idx);
+            } else {
+                // Group membership or file hash changed -> cancel ignore so it reappears!
+                indices_to_remove.insert(idx);
+            }
+        }
+
+        if let Some(idx) = matched_idx {
+            // If hash config changed while files are unchanged, refresh stored hash signature.
+            if let Some(record) = store.groups.get_mut(idx)
+                && record.hash_config != hash_config
+            {
+                record.members = scan_members;
+                record.hash_config = hash_config.to_string();
+                store_dirty = true;
+            }
+        } else {
+            kept_groups.push((ref_img, dup_imgs));
+        }
+    }
+
+    if !indices_to_remove.is_empty() {
+        let mut idx = 0usize;
+        store.groups.retain(|_| {
+            let keep = !indices_to_remove.contains(&idx);
+            idx += 1;
+            keep
+        });
+        store_dirty = true;
+        info!(
+            "Auto-cancelled {} changed ignored similar-image group(s)",
+            indices_to_remove.len()
+        );
+    }
+
+    if store_dirty {
+        save_store(&store);
+    }
+
+    kept_groups
+}
+
+pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) -> usize {
+    let members = canonicalize_members(members);
+    if members.len() < 2 {
+        return load_store().groups.len();
+    }
+    let new_paths: HashSet<&str> = members.iter().map(|m| m.path.as_str()).collect();
+    let mut store = load_store();
+    // Replace any older overlapping ignored group to keep the store clean.
+    store
+        .groups
+        .retain(|g| !g.members.iter().any(|m| new_paths.contains(m.path.as_str())));
+    store.groups.push(IgnoredSimilarGroup { members, hash_config });
+    save_store(&store);
+    store.groups.len()
+}
+
+fn hi_lo_to_u64(hi: i32, lo: i32) -> u64 {
+    (u64::from(hi.cast_unsigned()) << 32) | u64::from(lo.cast_unsigned())
+}
+
+fn extract_member_from_ui(item: &SimilarImageItem, flat_model: &ModelRc<FileEntry>) -> IgnoredImageMember {
+    let path = item.full_path.to_string();
+    let mut size = 0u64;
+    let mut modified_date = 0u64;
+    let mut hash_signature = 0u64;
+
+    if let Ok(flat_idx) = usize::try_from(item.flat_idx)
+        && let Some(entry) = flat_model.row_data(flat_idx)
+    {
+        if let (Some(mod_hi), Some(mod_lo)) = (
+            entry.val_int.row_data(INT_IDX_MOD_HI),
+            entry.val_int.row_data(INT_IDX_MOD_LO),
+        ) {
+            modified_date = hi_lo_to_u64(mod_hi, mod_lo);
+        }
+        if let (Some(size_hi), Some(size_lo)) = (
+            entry.val_int.row_data(INT_IDX_SIZE_HI),
+            entry.val_int.row_data(INT_IDX_SIZE_LO),
+        ) {
+            size = hi_lo_to_u64(size_hi, size_lo);
+        }
+        if let (Some(h_hi), Some(h_lo)) = (
+            entry.val_int.row_data(IntDataSimilarImages::HashSigHi as usize),
+            entry.val_int.row_data(IntDataSimilarImages::HashSigLo as usize),
+        ) {
+            hash_signature = hi_lo_to_u64(h_hi, h_lo);
+        }
+    }
+
+    // Fall back to filesystem metadata if val_int was unavailable.
+    if (size == 0 || modified_date == 0)
+        && let Ok(meta) = std::fs::metadata(Path::new(&path))
+    {
+        if size == 0 {
+            size = meta.len();
+        }
+        if modified_date == 0
+            && let Ok(mtime) = meta.modified()
+            && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+        {
+            modified_date = dur.as_secs();
+        }
+    }
+
+    IgnoredImageMember {
+        path,
+        size,
+        modified_date,
+        hash_signature,
+    }
+}
+
+pub fn remove_group_from_ui(win: &MainWindow, remove_group_idx: usize) {
+    let old_groups = win.get_similar_images_groups();
+    let old_flat = win.get_similar_images_model();
+
+    let mut new_groups: Vec<SimilarGroupCard> = Vec::with_capacity(old_groups.row_count().saturating_sub(1));
+    let mut new_flat: Vec<FileEntry> = Vec::new();
+    let mut selected_count: i32 = 0;
+
+    for gi in 0..old_groups.row_count() {
+        if gi == remove_group_idx {
+            continue;
+        }
+        let Some(group) = old_groups.row_data(gi) else {
+            continue;
+        };
+
+        new_flat.push(FileEntry {
+            checked: false,
+            is_header: true,
+            is_reference: false,
+            val_str: ModelRc::new(VecModel::from(vec![
+                group.label.clone(),
+                SharedString::default(),
+                SharedString::default(),
+                SharedString::default(),
+            ])),
+            val_int: ModelRc::new(VecModel::from(Vec::new())),
+        });
+
+        let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(group.items.row_count());
+        for ii in 0..group.items.row_count() {
+            let Some(mut item) = group.items.row_data(ii) else {
+                continue;
+            };
+            let old_val_int = usize::try_from(item.flat_idx)
+                .ok()
+                .and_then(|idx| old_flat.row_data(idx))
+                .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
+
+            if item.checked {
+                selected_count += 1;
+            }
+            item.flat_idx = new_flat.len() as i32;
+            new_flat.push(FileEntry {
+                checked: item.checked,
+                is_header: false,
+                is_reference: item.is_reference,
+                val_str: item.val_str.clone(),
+                val_int: old_val_int,
+            });
+            rebuilt_items.push(item);
+        }
+
+        new_groups.push(SimilarGroupCard {
+            label: group.label,
+            items: ModelRc::new(VecModel::from(rebuilt_items)),
+        });
+    }
+
+    win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
+    win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
+    win.global::<AppState>().set_selected_count(selected_count);
+}
+
+pub fn wire_ignore_similar_group(app: &MainWindow) {
+    app.global::<SimilarImagesSettings>()
+        .set_ignored_groups_count(ignored_groups_count());
+
+    let weak = app.as_weak();
+    app.global::<AppState>().on_ignore_similar_group(move |group_idx| {
+        let Some(win) = weak.upgrade() else {
+            return;
+        };
+        let Ok(g_idx) = usize::try_from(group_idx) else {
+            return;
+        };
+        let groups = win.get_similar_images_groups();
+        let Some(group) = groups.row_data(g_idx) else {
+            return;
+        };
+        let flat_model = win.get_similar_images_model();
+        let members: Vec<IgnoredImageMember> = (0..group.items.row_count())
+            .filter_map(|ii| group.items.row_data(ii))
+            .map(|item| extract_member_from_ui(&item, &flat_model))
+            .collect();
+
+        let new_count = add_ignored_group(members, get_last_hash_config());
+        remove_group_from_ui(&win, g_idx);
+
+        win.global::<SimilarImagesSettings>()
+            .set_ignored_groups_count(new_count as i32);
+
+        let state = win.global::<AppState>();
+        if state.get_compare_visible() {
+            let remaining = win.get_similar_images_groups().row_count();
+            if remaining == 0 {
+                state.set_compare_visible(false);
+            } else {
+                let next_idx = g_idx.min(remaining - 1);
+                crate::compare::open_group(&win, next_idx);
+            }
+        }
+    });
+
+    let weak_clear = app.as_weak();
+    app.global::<AppState>().on_clear_ignored_similar_groups(move || {
+        clear_ignored_groups();
+        if let Some(win) = weak_clear.upgrade() {
+            win.global::<SimilarImagesSettings>().set_ignored_groups_count(0);
+        }
+    });
+}

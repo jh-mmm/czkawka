@@ -122,11 +122,12 @@ impl SimilarImages {
         BTreeMap<String, ImagesEntry>,
     ) {
         load_and_split_cache_generalized_by_path(
-            &get_similar_images_cache_file(
+            &get_similar_images_cache_file_with_dct(
                 self.get_params().hash_size,
                 self.get_params().hash_alg,
                 self.get_params().image_filter,
                 self.get_params().geometric_invariance,
+                self.get_params().use_dct,
             ),
             mem::take(&mut self.images_to_check),
             self,
@@ -136,11 +137,12 @@ impl SimilarImages {
     #[fun_time(message = "save_to_cache", level = "debug")]
     fn save_to_cache(&mut self, vec_file_entry: &[ImagesEntry], loaded_hash_map: BTreeMap<String, ImagesEntry>) {
         save_and_connect_cache_generalized_by_path(
-            &get_similar_images_cache_file(
+            &get_similar_images_cache_file_with_dct(
                 self.get_params().hash_size,
                 self.get_params().hash_alg,
                 self.get_params().image_filter,
                 self.get_params().geometric_invariance,
+                self.get_params().use_dct,
             ),
             vec_file_entry,
             loaded_hash_map,
@@ -215,14 +217,27 @@ impl SimilarImages {
         file_entry.width = img.width();
         file_entry.height = img.height();
 
-        let hasher_config = HasherConfig::new()
+        let mut hasher_config = HasherConfig::new()
             .hash_size(self.get_params().hash_size as u32, self.get_params().hash_size as u32)
             .hash_alg(self.get_params().hash_alg)
             .resize_filter(self.get_params().image_filter);
+        if self.get_params().use_dct {
+            hasher_config = hasher_config.preproc_dct();
+        }
         let hasher = hasher_config.to_hasher();
         file_entry.hashes = self.compute_hashes_for_image(&img, &hasher);
 
         Ok(file_entry)
+    }
+
+    fn compute_hash_signature(hashes: &[ImHash]) -> u64 {
+        use std::hash::Hasher as _;
+        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+        for hash in hashes {
+            hasher.write(&(hash.len() as u64).to_le_bytes());
+            hasher.write(hash);
+        }
+        hasher.finish()
     }
 
     fn add_hashes_to_map(&mut self, mut file_entry: ImagesEntry) {
@@ -230,8 +245,10 @@ impl SimilarImages {
         if hashes.is_empty() {
             return;
         }
+        let hash_signature = Self::compute_hash_signature(&hashes);
         let entry_for_map = ImagesEntry {
             hashes: Vec::new(),
+            hash_signature,
             ..file_entry
         };
 
@@ -261,19 +278,19 @@ impl SimilarImages {
             GeometricInvariance::MirrorFlip => {
                 push_hash(&image.flip_horizontal());
                 push_hash(&image.flip_vertical());
+                push_hash(&image.rotate180());
             }
             GeometricInvariance::MirrorFlipRotate90 => {
-                let flipped = image.flip_horizontal();
-                let flipped_rotate90 = flipped.rotate90();
-                let flipped_rotate270 = flipped.rotate270();
-
-                push_hash(&flipped);
+                {
+                    let flipped = image.flip_horizontal();
+                    push_hash(&flipped);
+                    push_hash(&flipped.rotate90());
+                    push_hash(&flipped.rotate270());
+                }
                 push_hash(&image.flip_vertical());
                 push_hash(&image.rotate90());
                 push_hash(&image.rotate180());
                 push_hash(&image.rotate270());
-                push_hash(&flipped_rotate90);
-                push_hash(&flipped_rotate270);
             }
         }
 
@@ -984,8 +1001,19 @@ pub fn get_similar_images_cache_file(
     image_filter: FilterType,
     geometric_invariance: GeometricInvariance,
 ) -> String {
+    get_similar_images_cache_file_with_dct(hash_size, hash_alg, image_filter, geometric_invariance, false)
+}
+
+pub fn get_similar_images_cache_file_with_dct(
+    hash_size: u8,
+    hash_alg: HashAlg,
+    image_filter: FilterType,
+    geometric_invariance: GeometricInvariance,
+    use_dct: bool,
+) -> String {
+    let dct_suffix = if use_dct { "_dct" } else { "" };
     format!(
-        "cache_similar_images_{hash_size}_{}_{}_{}_{}.bin",
+        "cache_similar_images_{hash_size}_{}{dct_suffix}_{}_{}_{}.bin",
         convert_algorithm_to_string(hash_alg),
         convert_filters_to_string(image_filter),
         geometric_invariance.as_cache_tag(),
@@ -1018,6 +1046,7 @@ mod tests {
             exclude_images_with_same_size: false,
             exclude_images_with_same_resolution: false,
             geometric_invariance: GeometricInvariance::Off,
+            use_dct: false,
         }
     }
 
@@ -1736,6 +1765,7 @@ mod tests {
             modified_date: 0,
             hashes: vec![hash],
             difference: 0,
+            hash_signature: 0,
         }
     }
 }

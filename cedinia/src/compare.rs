@@ -400,7 +400,7 @@ fn wire_compare_compute_diff(app: &MainWindow) {
     });
 }
 
-fn open_group(app: &MainWindow, group_idx: usize) {
+pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     let groups = app.get_similar_images_groups();
     let state = app.global::<AppState>();
 

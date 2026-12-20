@@ -137,6 +137,8 @@ impl ScanResultHandler for GuiHandler {
                     let groups = crate::model::build_gallery_groups(&items, &ph);
                     win.set_similar_images_model(make_file_model(items));
                     win.set_similar_images_groups(ModelRc::new(VecModel::from(groups)));
+                    win.global::<crate::SimilarImagesSettings>()
+                        .set_ignored_groups_count(crate::ignored_similar_images::ignored_groups_count());
 
                     let mut cancel_guard = thumb_cancel.lock().unwrap();
                     cancel_guard.store(true, Ordering::Relaxed);
@@ -341,6 +343,7 @@ fn run_app_inner(
         referenced_dirs.clone(),
     );
     wire_compare(&window);
+    crate::ignored_similar_images::wire_ignore_similar_group(&window);
     crate::disk_usage::wire_disk_usage(&window);
     crate::file_search::wire_file_search(&window);
 
@@ -368,11 +371,29 @@ fn run_app_inner(
                     ThumbnailData::Placeholder => placeholder.get_or_init(make_placeholder_image).clone(),
                 };
                 let groups = win.get_similar_images_groups();
+                let mut updated = false;
                 if let Some(group) = groups.row_data(tr.group_idx)
                     && let Some(mut item) = group.items.row_data(tr.item_idx)
+                    && item.full_path.as_str() == tr.path
                 {
-                    item.thumbnail = img;
+                    item.thumbnail = img.clone();
                     group.items.set_row_data(tr.item_idx, item);
+                    updated = true;
+                }
+                if !updated {
+                    'outer: for gi in 0..groups.row_count() {
+                        if let Some(group) = groups.row_data(gi) {
+                            for ii in 0..group.items.row_count() {
+                                if let Some(mut item) = group.items.row_data(ii)
+                                    && item.full_path.as_str() == tr.path
+                                {
+                                    item.thumbnail = img;
+                                    group.items.set_row_data(ii, item);
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

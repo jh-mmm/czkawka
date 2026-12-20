@@ -346,6 +346,7 @@ fn test_similar_images_reference_mode_deletes_only_non_reference() {
         modified_date: 0,
         hashes: Vec::new(),
         difference: 0,
+        hash_signature: 0,
     };
 
     let params = SimilarImagesParameters::new(

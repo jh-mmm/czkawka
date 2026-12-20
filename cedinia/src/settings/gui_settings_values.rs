@@ -88,6 +88,13 @@ pub struct AudioPresetParams {
     pub min_duration_seconds: u32,
 }
 
+/// Selected perceptual hash algorithm and whether DCT preprocessing (pHash) is enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashAlgOption {
+    pub alg: HashAlg,
+    pub use_dct: bool,
+}
+
 pub struct StringComboBoxItems {
     pub min_file_size: Vec<StringComboBoxItem<MinFileSize>>,
     pub max_file_size: Vec<StringComboBoxItem<MaxFileSize>>,
@@ -97,7 +104,7 @@ pub struct StringComboBoxItems {
     pub biggest_files_method: Vec<StringComboBoxItem<SearchMode>>,
     pub big_files_count: Vec<StringComboBoxItem<usize>>,
     pub similarity_preset: Vec<StringComboBoxItem<SimilarityPreset>>,
-    pub hash_alg: Vec<StringComboBoxItem<HashAlg>>,
+    pub hash_alg: Vec<StringComboBoxItem<HashAlgOption>>,
     pub image_filter: Vec<StringComboBoxItem<FilterType>>,
     pub image_geometric_invariance: Vec<StringComboBoxItem<GeometricInvariance>>,
     pub same_music_check_method: Vec<StringComboBoxItem<CheckingMethod>>,
@@ -189,6 +196,11 @@ impl StringComboBoxItems {
 
         let similarity_preset = Self::convert_i18n(&[
             (
+                "original",
+                SimilarityPreset::Original,
+                DisplaySpec::Translatable("option_similarity_original"),
+            ),
+            (
                 "very_high",
                 SimilarityPreset::VeryHigh,
                 DisplaySpec::Translatable("option_similarity_very_high"),
@@ -221,12 +233,62 @@ impl StringComboBoxItems {
         ]);
 
         let hash_alg = Self::convert(&[
-            ("mean", "Mean", HashAlg::Mean),
-            ("gradient", "Gradient", HashAlg::Gradient),
-            ("double_gradient", "D.Grad.", HashAlg::DoubleGradient),
-            ("vert_gradient", "V.Grad.", HashAlg::VertGradient),
-            ("median", "Median", HashAlg::Median),
-            ("blockhash", "Blockhash", HashAlg::Blockhash),
+            (
+                "phash",
+                "pHash",
+                HashAlgOption {
+                    alg: HashAlg::Median,
+                    use_dct: true,
+                },
+            ),
+            (
+                "double_gradient",
+                "D.Grad.",
+                HashAlgOption {
+                    alg: HashAlg::DoubleGradient,
+                    use_dct: false,
+                },
+            ),
+            (
+                "gradient",
+                "Gradient",
+                HashAlgOption {
+                    alg: HashAlg::Gradient,
+                    use_dct: false,
+                },
+            ),
+            (
+                "blockhash",
+                "Blockhash",
+                HashAlgOption {
+                    alg: HashAlg::Blockhash,
+                    use_dct: false,
+                },
+            ),
+            (
+                "mean",
+                "Mean",
+                HashAlgOption {
+                    alg: HashAlg::Mean,
+                    use_dct: false,
+                },
+            ),
+            (
+                "vert_gradient",
+                "V.Grad.",
+                HashAlgOption {
+                    alg: HashAlg::VertGradient,
+                    use_dct: false,
+                },
+            ),
+            (
+                "median",
+                "Median",
+                HashAlgOption {
+                    alg: HashAlg::Median,
+                    use_dct: false,
+                },
+            ),
         ]);
 
         let image_filter = Self::convert(&[

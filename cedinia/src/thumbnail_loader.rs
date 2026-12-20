@@ -24,6 +24,7 @@ pub struct ThumbnailResult {
     pub scan_id: u32,
     pub group_idx: usize,
     pub item_idx: usize,
+    pub path: String,
     pub data: ThumbnailData,
 }
 
@@ -293,6 +294,7 @@ pub fn spawn_thumbnail_loader(
                             scan_id,
                             group_idx,
                             item_idx,
+                            path: path.clone(),
                             data,
                         })
                         .is_err()
