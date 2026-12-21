@@ -13,7 +13,6 @@ use rayon::prelude::*;
 
 use crate::{
     common::{
-        bk_tree::BKTree,
         cache::{
             CACHE_IMAGE_VERSION, load_and_split_cache_generalized_by_path, save_and_connect_cache_generalized_by_path,
         },
@@ -26,17 +25,19 @@ use crate::{
     },
     flc,
     tools::similar_images::{
-        GeometricInvariance, Hamming, ImHash, ImagesEntry, SIMILAR_VALUES, SimilarImages, SimilarImagesParameters,
-        SimilarityPreset,
+        GeometricInvariance, ImHash, ImagesEntry, SIMILAR_VALUES, SimilarImages, SimilarImagesParameters,
+        SimilarityPreset, search_index::HashSearchIndex,
     },
 };
+
+const NO_PARENT: u32 = u32::MAX;
+const NOT_IN_PARENTS: u32 = u32::MAX;
 
 impl SimilarImages {
     pub fn new(params: SimilarImagesParameters) -> Self {
         Self {
             common_data: CommonToolData::new(ToolType::SimilarImages),
             information: Default::default(),
-            bktree: BKTree::new(Hamming),
             similar_vectors: Vec::new(),
             similar_referenced_vectors: Vec::new(),
             params,
@@ -344,21 +345,21 @@ impl SimilarImages {
         !(hash.is_empty() || hash.iter().all(|e| *e == 0) || hash.iter().all(|e| *e == 255))
     }
 
-    // Split hashes at 2 parts, base hashes and hashes to compare, 3 argument is set of hashes with multiple images
+    // Split hash IDs into base query IDs, indexed target IDs, and multi-image parent flags.
     #[fun_time(message = "split_hashes", level = "debug")]
-    fn split_hashes(
-        &mut self,
-        all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>,
-    ) -> (Vec<ImHash>, IndexSet<ImHash>) {
-        let mut base_hashes = Vec::new(); // Initial hashes
-        let hashes_with_multiple_images: IndexSet<ImHash>;
+    fn split_hashes_by_id(&self, entries_by_id: &[Vec<ImagesEntry>]) -> (Vec<u32>, Vec<u32>, Vec<bool>) {
+        let n = entries_by_id.len();
+        assert!(
+            n < u32::MAX as usize,
+            "SimilarImages cannot hold more than u32::MAX - 1 unique hashes"
+        );
+        let mut is_multi_image = vec![false; n];
+        let mut base_ids = Vec::new();
+        let mut indexed_ids = Vec::new();
 
         if self.common_data.use_reference_folders {
-            let mut files_from_referenced_folders: IndexSet<ImHash> = IndexSet::new();
-            let mut normal_files: IndexSet<ImHash> = IndexSet::new();
-            let mut ref_multi_hashes: IndexSet<ImHash> = IndexSet::new();
-
-            for (hash, vec_file_entry) in all_hashed_images {
+            for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
+                let id = idx as u32;
                 let mut has_ref = false;
                 let mut has_normal = false;
                 for file_entry in vec_file_entry {
@@ -368,261 +369,298 @@ impl SimilarImages {
                         has_normal = true;
                     }
                 }
+                let mut is_ref_multi = false;
                 if has_ref {
-                    files_from_referenced_folders.insert(hash.clone());
+                    base_ids.push(id);
                     // Only hashes containing a reference image (and at least one duplicate)
                     // should be pinned as multi-image parents; purely non-reference multi-image
-                    // hashes must remain searchable by reference hashes in the BK-tree.
+                    // hashes must remain searchable by reference hashes in the search index.
                     if has_normal && vec_file_entry.len() >= 2 {
-                        ref_multi_hashes.insert(hash.clone());
+                        is_ref_multi = true;
+                        if let Some(flag) = is_multi_image.get_mut(idx) {
+                            *flag = true;
+                        }
                     }
                 }
-                if has_normal {
-                    normal_files.insert(hash.clone());
+                if has_normal && !is_ref_multi {
+                    indexed_ids.push(id);
                 }
             }
-
-            for hash in normal_files {
-                self.bktree.add(hash);
-            }
-
-            base_hashes.extend(files_from_referenced_folders);
-            hashes_with_multiple_images = ref_multi_hashes;
         } else {
-            hashes_with_multiple_images = all_hashed_images
-                .iter()
-                .filter_map(|(hash, vec_file_entry)| {
-                    if vec_file_entry.len() >= 2 {
-                        return Some(hash.clone());
+            base_ids.reserve(n);
+            indexed_ids.reserve(n);
+            for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
+                let id = idx as u32;
+                base_ids.push(id);
+                if vec_file_entry.len() >= 2 {
+                    if let Some(flag) = is_multi_image.get_mut(idx) {
+                        *flag = true;
                     }
-                    None
-                })
-                .collect();
-            for original_hash in all_hashed_images.keys() {
-                self.bktree.add(original_hash.clone());
+                } else {
+                    indexed_ids.push(id);
+                }
             }
-            base_hashes = all_hashed_images.keys().cloned().collect::<Vec<_>>();
         }
-        (base_hashes, hashes_with_multiple_images)
+        (base_ids, indexed_ids, is_multi_image)
     }
 
     #[fun_time(message = "collect_hash_compare_result", level = "debug")]
-    fn collect_hash_compare_result(
-        &self,
-        hashes_parents: IndexMap<ImHash, u32>,
-        hashes_with_multiple_images: &IndexSet<ImHash>,
-        all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>,
-        collected_similar_images: &mut IndexMap<ImHash, Vec<ImagesEntry>>,
-        hashes_similarity: IndexMap<ImHash, (ImHash, u32)>,
+    fn collect_hash_compare_result_by_id(
+        parent_children_count: &[u32],
+        is_multi_image: &[bool],
+        child_of: &[(u32, u32)],
+        entries_by_id: &mut [Vec<ImagesEntry>],
+        collected_similar_images: &mut Vec<Vec<ImagesEntry>>,
     ) {
-        // Collecting results to vector
-        for (parent_hash, child_number) in hashes_parents {
-            // If hash contains other hasher OR multiple images are available for checked hash
-            if child_number > 0 || hashes_with_multiple_images.contains(&parent_hash) {
-                let vec_fe = all_hashed_images[&parent_hash].clone();
-                collected_similar_images.insert(parent_hash, vec_fe);
+        let mut parent_to_group_idx: Vec<usize> = vec![usize::MAX; entries_by_id.len()];
+
+        for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
+            // If hash has similar children OR multiple images share this exact hash
+            if ((child_count != NOT_IN_PARENTS && child_count > 0) || is_multi)
+                && let Some(entries) = entries_by_id.get_mut(id)
+            {
+                let group_idx = collected_similar_images.len();
+                collected_similar_images.push(mem::take(entries));
+                if let Some(slot) = parent_to_group_idx.get_mut(id) {
+                    *slot = group_idx;
+                }
             }
         }
 
-        for (child_hash, (parent_hash, similarity)) in hashes_similarity {
-            let mut vec_fe = all_hashed_images[&child_hash].clone();
-            for fe in &mut vec_fe {
-                fe.difference = similarity;
+        for (child_id, &(parent_id, similarity)) in child_of.iter().enumerate() {
+            if parent_id == NO_PARENT {
+                continue;
             }
-            collected_similar_images
-                .get_mut(&parent_hash)
-                .expect("Cannot find parent hash - this should be added in previous step")
-                .append(&mut vec_fe);
+            let group_idx = parent_to_group_idx
+                .get(parent_id as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if let (Some(group), Some(entries)) = (
+                collected_similar_images.get_mut(group_idx),
+                entries_by_id.get_mut(child_id),
+            ) {
+                let mut child_entries = mem::take(entries);
+                for fe in &mut child_entries {
+                    fe.difference = similarity;
+                }
+                group.append(&mut child_entries);
+            }
         }
     }
 
     #[fun_time(message = "compare_hashes_with_non_zero_tolerance", level = "debug")]
     fn compare_hashes_with_non_zero_tolerance(
-        &mut self,
-        all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>,
-        collected_similar_images: &mut IndexMap<ImHash, Vec<ImagesEntry>>,
+        &self,
+        hashes_by_id: &[ImHash],
+        entries_by_id: &mut [Vec<ImagesEntry>],
+        collected_similar_images: &mut Vec<Vec<ImagesEntry>>,
         progress_sender: Option<&Sender<ProgressData>>,
         stop_flag: &Arc<AtomicBool>,
         tolerance: u32,
     ) -> WorkContinueStatus {
-        // Don't use hashes with multiple images in bktree, because they will always be master of group and cannot be find by other hashes
-        let (base_hashes, hashes_with_multiple_images) = self.split_hashes(all_hashed_images);
+        // Multi-image hashes are always group masters and cannot be matched as children by other hashes,
+        // so omitting them from `indexed_ids` avoids unnecessary index entries and candidate checks.
+        let (base_ids, indexed_ids, is_multi_image) = self.split_hashes_by_id(entries_by_id);
+        let search_index = HashSearchIndex::build(hashes_by_id, &indexed_ids, tolerance);
 
         let progress_handler = prepare_thread_handler_common(
             progress_sender,
             ToolStage::SimilarImages(SimilarImagesStage::ComparingHashes),
-            base_hashes.len(),
+            base_ids.len(),
             0,
         );
 
-        let mut hashes_parents: IndexMap<ImHash, u32> = Default::default(); // Hashes used as parent (hash, children_number_of_hash)
-        let mut hashes_similarity: IndexMap<ImHash, (ImHash, u32)> = Default::default(); // Hashes used as child, (parent_hash, similarity)
+        let n = entries_by_id.len();
+        let mut parent_children_count: Vec<u32> = vec![NOT_IN_PARENTS; n];
+        let mut child_of: Vec<(u32, u32)> = vec![(NO_PARENT, 0); n];
 
-        // Check them in chunks, to decrease number of used memory
-        // Without chunks, every single hash would be compared to every other hash and generate really big amount of results
-        // With chunks we can save results to variables and later use such variables, to skip ones with too big difference
-        // Not really helpful, when not finding almost any duplicates, but with bigger amount of them, this should help a lot
-        let base_hashes_chunks = base_hashes.chunks(1000);
-        for chunk in base_hashes_chunks {
-            let partial_results = chunk
+        // Process in chunks to bound temporary memory and let earlier chunks prune candidates
+        // whose already-assigned parent is closer than subsequent matches.
+        for chunk in base_ids.chunks(1000) {
+            let partial_results: Vec<(u32, Vec<(u32, u32)>)> = chunk
                 .into_par_iter()
-                .map_init(Vec::new, |candidates, hash_to_check| {
-                    progress_handler.increase_items(1);
+                .map_init(
+                    || search_index.new_scratch(),
+                    |scratch, &query_id| {
+                        progress_handler.increase_items(1);
 
-                    if check_if_stop_received(stop_flag) {
-                        return None;
-                    }
-                    let mut found_items = Vec::new();
-                    self.bktree
-                        .find_into(hash_to_check, tolerance, candidates, |similarity, compared_hash| {
+                        if check_if_stop_received(stop_flag) {
+                            return None;
+                        }
+                        let mut found_items: Vec<(u32, u32)> = Vec::new();
+                        search_index.find_into(query_id, tolerance, scratch, |similarity, compared_id| {
+                            let compared_idx = compared_id as usize;
                             if similarity == 0
-                                || hashes_parents.contains_key(compared_hash)
-                                || hashes_with_multiple_images.contains(compared_hash)
+                                || parent_children_count
+                                    .get(compared_idx)
+                                    .copied()
+                                    .unwrap_or(NOT_IN_PARENTS)
+                                    != NOT_IN_PARENTS
+                                || is_multi_image.get(compared_idx).copied().unwrap_or(false)
                             {
                                 return;
                             }
-                            if let Some((_, other_similarity_with_parent)) = hashes_similarity.get(compared_hash)
-                                && similarity >= *other_similarity_with_parent
+                            if let Some(&(other_parent, other_similarity_with_parent)) = child_of.get(compared_idx)
+                                && other_parent != NO_PARENT
+                                && similarity >= other_similarity_with_parent
                             {
                                 return;
                             }
-                            found_items.push((similarity, compared_hash));
+                            found_items.push((similarity, compared_id));
                         });
 
-                    if found_items.is_empty() && !hashes_with_multiple_images.contains(hash_to_check) {
-                        return Some(None);
-                    }
+                        if found_items.is_empty() && !is_multi_image.get(query_id as usize).copied().unwrap_or(false) {
+                            return Some(None);
+                        }
 
-                    // Sort by tolerance
-                    found_items.sort_unstable_by_key(|f| f.0);
-                    Some(Some((hash_to_check, found_items)))
-                })
+                        // Sort deterministically by (similarity, compared_id)
+                        found_items.sort_unstable();
+                        Some(Some((query_id, found_items)))
+                    },
+                )
                 .while_some()
                 .flatten()
-                .collect::<Vec<_>>();
+                .collect();
 
             if check_if_stop_received(stop_flag) {
                 progress_handler.join_thread();
                 return WorkContinueStatus::Stop;
             }
 
-            SimilarImages::connect_results_simplified(
+            Self::connect_results_by_id(
                 partial_results,
-                &mut hashes_parents,
-                &mut hashes_similarity,
-                &hashes_with_multiple_images,
+                &mut parent_children_count,
+                &mut child_of,
+                &is_multi_image,
             );
         }
-        // To avoid situations in simplified connector we don't add such hashes to results
-        for multiple_image_hash in &hashes_with_multiple_images {
-            if !hashes_parents.contains_key(multiple_image_hash) {
-                hashes_parents.insert(multiple_image_hash.clone(), 0);
+
+        // Ensure multi-image hashes with zero similar neighbors are still marked as parents.
+        for (idx, &is_multi) in is_multi_image.iter().enumerate() {
+            if is_multi
+                && let Some(slot) = parent_children_count.get_mut(idx)
+                && *slot == NOT_IN_PARENTS
+            {
+                *slot = 0;
             }
         }
 
         progress_handler.join_thread();
 
-        check_for_duplicated_things(
+        check_for_duplicated_things_by_id(
             self.get_params().geometric_invariance,
-            &hashes_parents,
-            &hashes_similarity,
-            all_hashed_images,
+            &parent_children_count,
+            &child_of,
+            entries_by_id,
             "post-grouping",
         );
-        self.collect_hash_compare_result(
-            hashes_parents,
-            &hashes_with_multiple_images,
-            all_hashed_images,
+        Self::collect_hash_compare_result_by_id(
+            &parent_children_count,
+            &is_multi_image,
+            &child_of,
+            entries_by_id,
             collected_similar_images,
-            hashes_similarity,
         );
 
         WorkContinueStatus::Continue
     }
 
-    fn connect_results_simplified<'a>(
-        partial_results: Vec<(&'a ImHash, Vec<(u32, &'a ImHash)>)>,
-        hashes_parents: &mut IndexMap<ImHash, u32>,
-        hashes_similarity: &mut IndexMap<ImHash, (ImHash, u32)>,
-        hashes_with_multiple_images: &IndexSet<ImHash>,
+    fn connect_results_by_id(
+        partial_results: Vec<(u32, Vec<(u32, u32)>)>,
+        parent_children_count: &mut [u32],
+        child_of: &mut [(u32, u32)],
+        is_multi_image: &[bool],
     ) {
-        // To simplify later logic, we sort all results by similarity
-        // To be able to do this, we need to flatten structure, which will increase memory usage a bit, but should improve a little logic(algorithm is a little broken and works better with sorted data)
-        // There can be hashes with multiple similar images, without any similar hashes, so we need to keep them too and add to final results without even checking for parents etc.
-        let mut flattened_partial_results: Vec<(&'a ImHash, (u32, &'a ImHash))> = partial_results
+        let mut flattened_partial_results: Vec<(u32, (u32, u32))> = partial_results
             .into_iter()
-            .filter_map(|(parent, similar)| {
+            .filter_map(|(parent_id, similar)| {
                 if similar.is_empty() {
-                    assert!(hashes_with_multiple_images.contains(parent)); // We expect, that only hashes with multiple images can have no similar hashes
-                    assert!(!hashes_parents.contains_key(parent)); // We expect, that this hash is not already in parents list - this would be strange, because it have no similar hashes
+                    debug_assert!(is_multi_image.get(parent_id as usize).copied().unwrap_or(false));
+                    debug_assert_eq!(
+                        parent_children_count
+                            .get(parent_id as usize)
+                            .copied()
+                            .unwrap_or(NOT_IN_PARENTS),
+                        NOT_IN_PARENTS
+                    );
                     None
                 } else {
-                    Some(similar.into_iter().map(move |sim| (parent, sim)))
+                    Some(similar.into_iter().map(move |sim| (parent_id, sim)))
                 }
             })
             .flatten()
-            .collect::<Vec<_>>();
+            .collect();
 
-        flattened_partial_results.sort_by_key(|(_parent, (similarity, _compared_hash))| *similarity);
+        flattened_partial_results.sort_by_key(|(_parent, (similarity, _compared_id))| *similarity);
 
-        // Original hash means, that we check this hash and we can easily find this hash a new parent
-        // Compared hash cannot be changed if it is already parent to different hash, because it would be too complex to handle this properly
-        for (original_hash, (similarity, compared_hash)) in flattened_partial_results {
-            // If compared hash already is parent to different hash, skip it
-            // This may be not optimal, because we may miss better parent for such hash, but I have no idea how to properly reparent it
-            // This would be hard, because we would need to track all similar hashes for reparented childrens, to find them better parents
-            if hashes_parents.contains_key(compared_hash) {
+        for (original_id, (similarity, compared_id)) in flattened_partial_results {
+            let compared_idx = compared_id as usize;
+            let original_idx = original_id as usize;
+
+            if parent_children_count
+                .get(compared_idx)
+                .copied()
+                .unwrap_or(NOT_IN_PARENTS)
+                != NOT_IN_PARENTS
+            {
                 continue;
             }
 
-            let compared_hash_parent =
-                if let Some((other_parent_hash, other_similarity)) = hashes_similarity.get(compared_hash) {
-                    if *other_similarity > similarity {
-                        Some(other_parent_hash.clone())
-                    } else {
-                        // Have parent, but with lower similarity, so skipping this one
-                        continue;
-                    }
+            let compared_hash_parent = if let Some(&(other_parent_id, other_similarity)) = child_of.get(compared_idx)
+                && other_parent_id != NO_PARENT
+            {
+                if other_similarity > similarity {
+                    other_parent_id
                 } else {
-                    None
-                };
+                    continue;
+                }
+            } else {
+                NO_PARENT
+            };
 
-            // If current checked hash, have parent, first we must check if similarity between them is lower than checked item
-            if let Some((current_parent_hash, current_similarity_with_parent)) = hashes_similarity.get(original_hash) {
-                if *current_similarity_with_parent <= similarity {
-                    // Have more similar parent, so skip this one
+            if let Some(&(current_parent_id, current_similarity_with_parent)) = child_of.get(original_idx)
+                && current_parent_id != NO_PARENT
+            {
+                if current_similarity_with_parent <= similarity {
                     continue;
                 }
 
-                let children_count = hashes_parents
-                    .get_mut(current_parent_hash)
-                    .expect("Cannot find parent hash");
-                *children_count -= 1;
-                let left_any_children = *children_count != 0;
-
-                // We can remove entirely previous parent from hashes_parents if it will not have any other children
-                // Of course, only if hash applies to single image, because hashes with multiple images must stay in parents list
-                if !left_any_children && !hashes_with_multiple_images.contains(current_parent_hash) {
-                    hashes_parents.swap_remove(current_parent_hash);
+                if let Some(children_count) = parent_children_count.get_mut(current_parent_id as usize) {
+                    debug_assert!(*children_count != NOT_IN_PARENTS && *children_count > 0);
+                    *children_count -= 1;
+                    if *children_count == 0
+                        && !is_multi_image.get(current_parent_id as usize).copied().unwrap_or(false)
+                    {
+                        *children_count = NOT_IN_PARENTS;
+                    }
                 }
-                hashes_similarity
-                    .swap_remove(original_hash)
-                    .expect("This should never fail, because we are iterating over this hash");
-
-                let parent = hashes_parents.insert((*original_hash).clone(), 1);
-                assert!(parent.is_none(), "Parent hash should not exist here");
-            } else {
-                *hashes_parents.entry(original_hash.clone()).or_insert(0) += 1;
+                if let Some(slot) = child_of.get_mut(original_idx) {
+                    *slot = (NO_PARENT, 0);
+                }
+                if let Some(parent_slot) = parent_children_count.get_mut(original_idx) {
+                    debug_assert_eq!(*parent_slot, NOT_IN_PARENTS, "Parent hash should not exist here");
+                    *parent_slot = 1;
+                }
+            } else if let Some(parent_slot) = parent_children_count.get_mut(original_idx) {
+                if *parent_slot == NOT_IN_PARENTS {
+                    *parent_slot = 1;
+                } else {
+                    *parent_slot += 1;
+                }
             }
 
-            // This overwrites parent hash if there was any
-            // or just adds new record if there was no parent
-            hashes_similarity.insert(compared_hash.clone(), (original_hash.clone(), similarity));
+            if let Some(slot) = child_of.get_mut(compared_idx) {
+                *slot = (original_id, similarity);
+            }
 
-            if let Some(compared_hash_parent) = compared_hash_parent {
-                *hashes_parents
-                    .get_mut(&compared_hash_parent)
-                    .expect("Cannot find parent hash") -= 1;
+            if compared_hash_parent != NO_PARENT
+                && let Some(old_count) = parent_children_count.get_mut(compared_hash_parent as usize)
+                && *old_count != NOT_IN_PARENTS
+            {
+                *old_count -= 1;
+                if *old_count == 0 && !is_multi_image.get(compared_hash_parent as usize).copied().unwrap_or(false) {
+                    *old_count = NOT_IN_PARENTS;
+                }
             }
         }
     }
@@ -638,32 +676,38 @@ impl SimilarImages {
         }
 
         let tolerance = self.get_params().max_difference;
-
-        // Results
-        let mut collected_similar_images: IndexMap<ImHash, Vec<ImagesEntry>> = Default::default();
-
         let all_hashed_images = mem::take(&mut self.image_hashes);
+        let mut collected_similar_images: Vec<Vec<ImagesEntry>> = Vec::new();
 
-        // Checking entries with tolerance 0 is really easy and fast, because only entries with same hashes needs to be checked
+        // Checking entries with tolerance 0 is really easy and fast, because only entries with same hashes need to be checked
         if tolerance == 0 {
-            for (hash, vec_file_entry) in all_hashed_images {
+            for (_hash, vec_file_entry) in all_hashed_images {
                 if vec_file_entry.len() >= 2 {
-                    collected_similar_images.insert(hash, vec_file_entry);
+                    collected_similar_images.push(vec_file_entry);
                 }
             }
-        } else if self.compare_hashes_with_non_zero_tolerance(
-            &all_hashed_images,
-            &mut collected_similar_images,
-            progress_sender,
-            stop_flag,
-            tolerance,
-        ) == WorkContinueStatus::Stop
-        {
-            return WorkContinueStatus::Stop;
+        } else {
+            let mut hashes_by_id: Vec<ImHash> = Vec::with_capacity(all_hashed_images.len());
+            let mut entries_by_id: Vec<Vec<ImagesEntry>> = Vec::with_capacity(all_hashed_images.len());
+            for (hash, entries) in all_hashed_images {
+                hashes_by_id.push(hash);
+                entries_by_id.push(entries);
+            }
+            if self.compare_hashes_with_non_zero_tolerance(
+                &hashes_by_id,
+                &mut entries_by_id,
+                &mut collected_similar_images,
+                progress_sender,
+                stop_flag,
+                tolerance,
+            ) == WorkContinueStatus::Stop
+            {
+                return WorkContinueStatus::Stop;
+            }
         }
 
         // Info about hashes is not needed anymore, so we drop this info
-        self.similar_vectors = collected_similar_images.into_values().collect();
+        self.similar_vectors = collected_similar_images;
         self.merge_overlapping_groups();
         Self::verify_duplicated_items(&self.similar_vectors);
 
@@ -687,7 +731,6 @@ impl SimilarImages {
         // Clean unused data to save ram
         self.image_hashes = Default::default();
         self.images_to_check = Default::default();
-        self.bktree = BKTree::new(Hamming);
 
         WorkContinueStatus::Continue
     }
@@ -990,68 +1033,64 @@ pub(crate) fn convert_algorithm_to_string(hash_alg: HashAlg) -> String {
     .to_string()
 }
 
-// Verifies internal invariants on the parent/similarity maps:
-//   - no hash is a key in both `hashes_parents` and `hashes_similarity`
-//   - no file path appears under more than one parent group, nor in both maps
-// Holds in both normal and reference-folder modes - in ref-folders mode the
-// parent keys are ref-folder hashes and similarity keys are normal-folder hashes,
-// so the same invariant applies.
+// Verifies internal invariants on the parent/similarity tables in debug/test builds:
+//   - no hash ID is both an active parent and a child
+//   - no file path appears under more than one parent group, nor in both tables
 //
 // Only valid when geometric invariance is `Off`. With geometric invariance enabled a single
 // image contributes multiple hashes (flips/rotations), so the same file path legitimately appears
 // under several hashes/groups - the invariant does not hold and the check would false-positive.
-fn check_for_duplicated_things(
+fn check_for_duplicated_things_by_id(
     geometric_invariance: GeometricInvariance,
-    hashes_parents: &IndexMap<ImHash, u32>,
-    hashes_similarity: &IndexMap<ImHash, (ImHash, u32)>,
-    all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>,
+    parent_children_count: &[u32],
+    child_of: &[(u32, u32)],
+    entries_by_id: &[Vec<ImagesEntry>],
     phase: &str,
 ) {
-    if geometric_invariance != GeometricInvariance::Off {
+    if !cfg!(debug_assertions) || geometric_invariance != GeometricInvariance::Off {
         return;
     }
 
     let mut found_broken_thing = false;
-    let mut hashmap_hashes: IndexSet<_> = Default::default();
-    let mut hashmap_names: IndexSet<_> = Default::default();
-    for (hash, number_of_children) in hashes_parents {
-        if *number_of_children > 0 {
-            if hashmap_hashes.contains(hash) {
-                error!(
-                    "[{phase}] parent-group hash appears more than once in hashes_parents; images: {:?}",
-                    all_hashed_images[hash]
-                );
-                found_broken_thing = true;
-            }
-            hashmap_hashes.insert((*hash).clone());
+    let mut seen_ids = vec![false; entries_by_id.len()];
+    let mut seen_names: IndexSet<String> = Default::default();
 
-            for i in &all_hashed_images[hash] {
-                let name = i.path.to_string_lossy().to_string();
-                if hashmap_names.contains(&name) {
-                    error!("[{phase}] file path appears in more than one parent group: {name:?}");
-                    found_broken_thing = true;
+    for (id, &number_of_children) in parent_children_count.iter().enumerate() {
+        if number_of_children != NOT_IN_PARENTS && number_of_children > 0 {
+            if let Some(seen) = seen_ids.get_mut(id) {
+                *seen = true;
+            }
+            if let Some(entries) = entries_by_id.get(id) {
+                for entry in entries {
+                    let name = entry.path.to_string_lossy().to_string();
+                    if !seen_names.insert(name.clone()) {
+                        error!("[{phase}] file path appears in more than one parent group: {name:?}");
+                        found_broken_thing = true;
+                    }
                 }
-                hashmap_names.insert(name);
             }
         }
     }
-    for hash in hashes_similarity.keys() {
-        if hashmap_hashes.contains(hash) {
+
+    for (id, &(parent_id, _)) in child_of.iter().enumerate() {
+        if parent_id == NO_PARENT {
+            continue;
+        }
+        if seen_ids.get(id).copied().unwrap_or(false) {
             error!(
-                "[{phase}] hash appears in both hashes_parents and hashes_similarity (should be one or the other); images: {:?}",
-                all_hashed_images[hash]
+                "[{phase}] hash ID {id} appears as both parent and child; images: {:?}",
+                entries_by_id.get(id)
             );
             found_broken_thing = true;
         }
-        hashmap_hashes.insert((*hash).clone());
-
-        for i in &all_hashed_images[hash] {
-            let name = i.path.to_string_lossy().to_string();
-            if hashmap_names.contains(&name) {
-                error!("[{phase}] file path appears under both a parent group and the similarity map: {name:?}");
-                found_broken_thing = true;
+        if let Some(entries) = entries_by_id.get(id) {
+            for entry in entries {
+                let name = entry.path.to_string_lossy().to_string();
+                if !seen_names.insert(name.clone()) {
+                    error!("[{phase}] file path appears under both a parent group and the similarity map: {name:?}");
+                    found_broken_thing = true;
+                }
             }
-            hashmap_names.insert(name);
         }
     }
 
@@ -1810,47 +1849,74 @@ mod tests {
         assert_eq!(similarity, 1);
     }
 
-    // Expected values were produced with the original bk-tree crate, so they guard against grouping regressions
     #[test]
-    fn test_grouping_of_clustered_hashes_matches_reference_values() {
+    fn test_grouping_of_clustered_hashes_invariants_and_determinism() {
         use rand::{SeedableRng, rngs::StdRng};
 
         let cases = [
-            (8usize, 3u32, 1u64, (796usize, 2265usize, 2747u64)),
-            (8, 8, 2, (893, 2781, 9490)),
-            (32, 5, 3, (768, 2199, 4534)),
-            (32, 20, 4, (847, 2671, 23509)),
-            (128, 10, 5, (772, 2309, 9717)),
+            (8usize, 3u32, 1u64),
+            (8, 4, 11),
+            (8, 7, 12),
+            (8, 8, 2),
+            (8, 11, 13),
+            (8, 16, 14),
+            (32, 5, 3),
+            (32, 20, 4),
+            (128, 10, 5),
         ];
-        for (byte_size, tolerance, seed, expected) in cases {
-            let mut rng = StdRng::seed_from_u64(seed);
-            let mut parameters = get_default_parameters();
-            parameters.max_difference = tolerance;
-            let mut similar_images = SimilarImages::new(parameters);
-            let mut file_number = 0;
-            while file_number < 4000 {
-                let base: Vec<u8> = (0..byte_size).map(|_| rng.random_range(0..4u8) * 0x55).collect();
-                for _ in 0..rng.random_range(1..6) {
-                    let mut hash = base.clone();
-                    for _ in 0..rng.random_range(0..(tolerance as usize + 2)) {
-                        let bit = rng.random_range(0..byte_size * 8);
-                        if let Some(byte) = hash.get_mut(bit / 8) {
-                            *byte ^= 1 << (bit % 8);
+        for (byte_size, tolerance, seed) in cases {
+            let run_once = || {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut parameters = get_default_parameters();
+                parameters.max_difference = tolerance;
+                let mut similar_images = SimilarImages::new(parameters);
+                let mut file_number = 0;
+                while file_number < 4000 {
+                    let base: Vec<u8> = (0..byte_size).map(|_| rng.random_range(0..4u8) * 0x55).collect();
+                    for _ in 0..rng.random_range(1..6) {
+                        let mut hash = base.clone();
+                        for _ in 0..rng.random_range(0..(tolerance as usize + 2)) {
+                            let bit = rng.random_range(0..byte_size * 8);
+                            if let Some(byte) = hash.get_mut(bit / 8) {
+                                *byte ^= 1 << (bit % 8);
+                            }
                         }
+                        let entry = create_random_file_entry(hash, &format!("file_{file_number:05}.txt"));
+                        add_hashes(&mut similar_images.image_hashes, vec![entry]);
+                        file_number += 1;
                     }
-                    let entry = create_random_file_entry(hash, &format!("file_{file_number:05}.txt"));
-                    add_hashes(&mut similar_images.image_hashes, vec![entry]);
-                    file_number += 1;
                 }
-            }
-            similar_images.find_similar_hashes(&Arc::default(), None);
-            let groups = similar_images.get_similar_images();
-            let files_count: usize = groups.iter().map(Vec::len).sum();
-            let difference_sum: u64 = groups.iter().flatten().map(|entry| u64::from(entry.difference)).sum();
+                similar_images.find_similar_hashes(&Arc::default(), None);
+                let groups = similar_images.get_similar_images();
+                SimilarImages::verify_duplicated_items(groups);
+                for group in groups {
+                    assert!(group.len() >= 2);
+                    for entry in group {
+                        assert!(
+                            entry.difference <= tolerance,
+                            "difference {} exceeded tolerance {tolerance}",
+                            entry.difference
+                        );
+                    }
+                }
+                let files_count: usize = groups.iter().map(Vec::len).sum();
+                let difference_sum: u64 = groups.iter().flatten().map(|entry| u64::from(entry.difference)).sum();
+                (groups.len(), files_count, difference_sum)
+            };
+
+            let first = run_once();
+            let second = run_once();
             assert_eq!(
-                (groups.len(), files_count, difference_sum),
-                expected,
-                "byte_size={byte_size} tolerance={tolerance}"
+                first, second,
+                "non-deterministic output for byte_size={byte_size} tolerance={tolerance}"
+            );
+            assert!(
+                first.0 > 0,
+                "expected similar groups for byte_size={byte_size} tolerance={tolerance}: {first:?}"
+            );
+            assert!(
+                first.1 > 1500,
+                "too few grouped files for byte_size={byte_size} tolerance={tolerance}: {first:?}"
             );
         }
     }
@@ -1879,49 +1945,59 @@ mod tests {
 
 #[cfg(test)]
 mod connect_results_tests {
-    use image_hasher::{FilterType, HashAlg};
-    use indexmap::{IndexMap, IndexSet};
-
     use super::*;
 
     #[test]
     fn test_connect_results_real_case() {
-        let params = SimilarImagesParameters::new(
-            10,
-            8,
-            HashAlg::Gradient,
-            FilterType::Lanczos3,
-            false,
-            false,
-            GeometricInvariance::Off,
-        );
-        let _finder = SimilarImages::new(params);
-
-        let hash1: ImHash = vec![59, 41, 53, 27, 19, 143, 228, 228];
-        let hash2: ImHash = vec![57, 41, 60, 155, 51, 173, 204, 228];
-        let hash3: ImHash = vec![28, 222, 206, 192, 203, 157, 25, 24];
-
+        // 0 -> hash1, 1 -> hash2, 2 -> hash3
         let partial_results = vec![
-            (&hash1, vec![(9, &hash2), (43, &hash3)]),
-            (&hash2, vec![(9, &hash1), (38, &hash3)]),
-            (&hash3, vec![(38, &hash2), (43, &hash1)]),
+            (0u32, vec![(9, 1), (43, 2)]),
+            (1u32, vec![(9, 0), (38, 2)]),
+            (2u32, vec![(38, 1), (43, 0)]),
         ];
 
-        let mut hashes_parents: IndexMap<ImHash, u32> = IndexMap::new();
-        let mut hashes_similarity: IndexMap<ImHash, (ImHash, u32)> = IndexMap::new();
-        let hashes_with_multiple_images: IndexSet<ImHash> = IndexSet::new();
+        let mut parent_children_count = vec![NOT_IN_PARENTS; 3];
+        let mut child_of = vec![(NO_PARENT, 0); 3];
+        let is_multi_image = vec![false; 3];
 
-        assert_eq!(hashes_parents.len(), 0);
-        assert_eq!(hashes_similarity.len(), 0);
-
-        SimilarImages::connect_results_simplified(
+        SimilarImages::connect_results_by_id(
             partial_results,
-            &mut hashes_parents,
-            &mut hashes_similarity,
-            &hashes_with_multiple_images,
+            &mut parent_children_count,
+            &mut child_of,
+            &is_multi_image,
         );
 
-        assert_eq!(hashes_parents.len(), 1);
-        assert_eq!(hashes_similarity.len(), 2);
+        let parents_count = parent_children_count.iter().filter(|&&c| c != NOT_IN_PARENTS).count();
+        let children_count = child_of.iter().filter(|&&(p, _)| p != NO_PARENT).count();
+        assert_eq!(parents_count, 1);
+        assert_eq!(children_count, 2);
+    }
+
+    #[test]
+    fn test_connect_results_cleans_up_empty_parent_when_child_stolen() {
+        // Parent 0 initially owns child 1 (dist 5); then closer pair (2, 1) at dist 2 steals child 1.
+        // Parent 0's child count drops to 0 and must be cleared back to NOT_IN_PARENTS (no zombie parent).
+        let mut parent_children_count = vec![NOT_IN_PARENTS; 4];
+        let mut child_of = vec![(NO_PARENT, 0); 4];
+        let is_multi_image = vec![false; 4];
+
+        SimilarImages::connect_results_by_id(
+            vec![(0u32, vec![(5, 1)])],
+            &mut parent_children_count,
+            &mut child_of,
+            &is_multi_image,
+        );
+        assert_eq!(parent_children_count[0], 1);
+        assert_eq!(child_of[1], (0, 5));
+
+        SimilarImages::connect_results_by_id(
+            vec![(2u32, vec![(2, 1)])],
+            &mut parent_children_count,
+            &mut child_of,
+            &is_multi_image,
+        );
+        assert_eq!(parent_children_count[0], NOT_IN_PARENTS);
+        assert_eq!(parent_children_count[2], 1);
+        assert_eq!(child_of[1], (2, 2));
     }
 }

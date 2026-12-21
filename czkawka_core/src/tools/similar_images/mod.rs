@@ -1,4 +1,5 @@
 pub mod core;
+mod search_index;
 pub mod traits;
 
 pub use core::return_similarity_from_similarity_preset;
@@ -12,12 +13,13 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
 use hamming_bitwise_fast::hamming_bitwise_fast;
 use image_hasher::{FilterType, HashAlg};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bk_tree::BKTree, model::FileEntry, tool_data::CommonToolData, traits::ResultEntry};
+use crate::common::{model::FileEntry, tool_data::CommonToolData, traits::ResultEntry};
 
 type ImHash = Vec<u8>;
 
@@ -99,17 +101,15 @@ pub enum SimilarityPreset {
     None,
 }
 
+#[cfg(test)]
 struct Hamming;
 
+#[cfg(test)]
 impl crate::common::bk_tree::Metric<ImHash> for Hamming {
     fn distance(&self, a: &ImHash, b: &ImHash) -> u32 {
         hamming_bitwise_fast(a, b)
     }
 
-    // Returning None when distance exceeds the threshold lets BKTree::find skip
-    // the entire subtree under this node (see bk_tree::Find::next). The
-    // distance itself is still computed in full because hamming_bitwise_fast is
-    // already very fast - a chunked early-exit was measurably slower.
     fn threshold_distance(&self, a: &ImHash, b: &ImHash, threshold: u32) -> Option<u32> {
         let d = hamming_bitwise_fast(a, b);
         if d > threshold { None } else { Some(d) }
@@ -160,7 +160,6 @@ impl SimilarImagesParameters {
 pub struct SimilarImages {
     common_data: CommonToolData,
     information: Info,
-    bktree: BKTree<ImHash, Hamming>,
     similar_vectors: Vec<Vec<ImagesEntry>>,
     similar_referenced_vectors: Vec<(ImagesEntry, Vec<ImagesEntry>)>,
     // Hashmap with image hashes and Vector with names of files
