@@ -139,24 +139,82 @@ pub(crate) fn wire_selection(
     }
     {
         let weak = window.as_weak();
+        window
+            .global::<AppState>()
+            .on_toggle_gallery_item_checked(move |group_idx, item_idx, flat_idx| {
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
+                let (Ok(g_idx), Ok(i_idx), Ok(f_idx)) = (
+                    usize::try_from(group_idx),
+                    usize::try_from(item_idx),
+                    usize::try_from(flat_idx),
+                ) else {
+                    return;
+                };
+                let flat_model = win.get_similar_images_model();
+                let Some(mut flat_entry) = flat_model.row_data(f_idx) else {
+                    return;
+                };
+                if flat_entry.is_header || flat_entry.is_reference {
+                    return;
+                }
+                let new_checked = !flat_entry.checked;
+                flat_entry.checked = new_checked;
+                flat_model.set_row_data(f_idx, flat_entry);
+
+                let groups = win.get_similar_images_groups();
+                if let Some(group) = groups.row_data(g_idx)
+                    && let Some(mut item) = group.items.row_data(i_idx)
+                    && item.flat_idx == flat_idx
+                {
+                    item.checked = new_checked;
+                    group.items.set_row_data(i_idx, item);
+                } else {
+                    sync_gallery_checked_from_flat(&win);
+                }
+
+                let state = win.global::<AppState>();
+                let delta: i64 = if new_checked { 1 } else { -1 };
+                let cur = (i64::from(state.get_selected_count()) + delta).max(0) as i32;
+                state.set_selected_count(cur);
+            });
+    }
+    {
+        let weak = window.as_weak();
         window.global::<AppState>().on_request_gallery_delete(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_request_gallery_delete");
-            let groups: Vec<SimilarGroupCard> = win.get_similar_images_groups().iter().collect::<Vec<_>>();
+            let groups = win.get_similar_images_groups();
 
             let mut total_images = 0i32;
             let mut total_groups = 0i32;
             let mut unsafe_groups = 0i32;
 
-            for group in &groups {
-                let items: Vec<SimilarImageItem> = group.items.iter().collect::<Vec<_>>();
-                let checked = items.iter().filter(|it| it.checked).count();
+            for gi in 0..groups.row_count() {
+                let Some(group) = groups.row_data(gi) else {
+                    continue;
+                };
+                let mut group_len = 0usize;
+                let mut checked = 0usize;
+                for ii in 0..group.items.row_count() {
+                    if let Some(it) = group.items.row_data(ii) {
+                        group_len += 1;
+                        if it.checked && !it.is_reference {
+                            checked += 1;
+                        }
+                    }
+                }
                 if checked > 0 {
                     total_groups += 1;
                     total_images += checked as i32;
-                    if checked == items.len() {
+                    if checked == group_len {
                         unsafe_groups += 1;
                     }
                 }
+            }
+
+            if total_images == 0 {
+                return;
             }
 
             let msg = slint::SharedString::from(crate::flc!(
@@ -192,7 +250,7 @@ pub(crate) fn wire_selection(
                 .flat_map(|g: SimilarGroupCard| {
                     g.items
                         .iter()
-                        .filter(|it: &SimilarImageItem| it.checked)
+                        .filter(|it: &SimilarImageItem| it.checked && !it.is_reference)
                         .map(|it: SimilarImageItem| it.full_path.to_string())
                         .collect::<Vec<_>>()
                 })
@@ -317,27 +375,24 @@ fn sync_gallery_if_similar(win: &MainWindow, tool: ActiveTool) {
 }
 
 pub(crate) fn sync_gallery_checked_from_flat(win: &MainWindow) {
-    let flat: Vec<FileEntry> = win.get_similar_images_model().iter().collect::<Vec<_>>();
-    let groups: Vec<SimilarGroupCard> = win.get_similar_images_groups().iter().collect::<Vec<_>>();
+    let flat = win.get_similar_images_model();
+    let groups = win.get_similar_images_groups();
 
-    for group in &groups {
-        let mut items: Vec<SimilarImageItem> = group.items.iter().collect::<Vec<_>>();
-        let mut changed = false;
-        for item in &mut items {
-            if let Some(entry) = flat.get(item.flat_idx as usize)
+    for gi in 0..groups.row_count() {
+        let Some(group) = groups.row_data(gi) else {
+            continue;
+        };
+        for ii in 0..group.items.row_count() {
+            let Some(mut item) = group.items.row_data(ii) else {
+                continue;
+            };
+            if let Ok(f_idx) = usize::try_from(item.flat_idx)
+                && let Some(entry) = flat.row_data(f_idx)
                 && item.checked != entry.checked
             {
                 item.checked = entry.checked;
-                changed = true;
+                group.items.set_row_data(ii, item);
             }
-        }
-        if changed {
-            let vm = group
-                .items
-                .as_any()
-                .downcast_ref::<VecModel<SimilarImageItem>>()
-                .expect("SimilarImageItem model must be backed by a VecModel");
-            vm.set_vec(items);
         }
     }
 }

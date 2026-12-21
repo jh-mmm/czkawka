@@ -26,6 +26,7 @@ export component ResultsList {
     in property <bool>        is_grouped: false;
 
     in property <bool>        has_gallery_mode: false;
+    in property <bool>        has_group_actions: false;
     in property <bool>        has_size_select: false;
     in property <bool>        has_resolution_select: false;
     in property <bool>        extra_as_line2: false;
@@ -129,7 +130,10 @@ export component ResultsList {
                 is_reference:   entry.is_reference;
                 is_even:        mod(idx, 2) == 0;
                 extra_as_line2: root.extra_as_line2 && !entry.is_header;
+                has_group_actions: root.has_group_actions;
                 toggle_checked => { AppState.toggle_file_checked(idx); }
+                ignore_group   => { AppState.ignore_similar_group_by_flat_idx(idx); }
+                compare_group  => { AppState.compare_open_by_flat_idx(idx); }
                 open_item   => { AppState.open_path(entry.val_str[FileEntryIdx.path_idx] == "" ? entry.val_str[FileEntryIdx.name_idx] : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx]); }
                 open_parent => { AppState.open_parent_folder(entry.val_str[FileEntryIdx.path_idx]); }
                 long_pressed => {
@@ -335,6 +339,52 @@ export component ResultsList {
     }
 
 
+
+    if root.has_group_actions && AppState.ignore_undo_visible : Rectangle {
+        x: 16px;
+        y: root.height - self.height - 84px;
+        width: min(root.width - 32px, 340px);
+        height: 44px;
+        z: 22;
+        border-radius: 10px;
+        background: CediniaColors.bg_elevated;
+        border-width: 1px;
+        border-color: CediniaColors.accent;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: CediniaColors.shadow_lg;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 8px;
+            alignment: LayoutAlignment.space-between;
+
+            Text {
+                text: Translations.ignore_undo_banner_text;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: TextOverflow.elide;
+                horizontal-stretch: 1.0;
+            }
+
+            TouchButton {
+                label: Translations.undo_label_text;
+                min_h: 32px;
+                bg: CediniaColors.accent_muted;
+                fg: CediniaColors.accent_light;
+                clicked => { AppState.undo_ignore_similar_group(); }
+            }
+
+            TouchButton {
+                label: "×";
+                min_h: 32px;
+                bg: transparent;
+                fg: CediniaColors.text_secondary;
+                clicked => { AppState.ignore_undo_visible = false; }
+            }
+        }
+    }
 
     ScanFab {
         x: root.width - self.width - 16px;

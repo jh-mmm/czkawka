@@ -1,6 +1,7 @@
 import { Fonts } from "../globals/fonts.slint";
 import { CediniaColors } from "../globals/colors.slint";
 import { FileEntryIdx } from "../globals/common.slint";
+import { Translations } from "../globals/translations.slint";
 
 export component FileRow {
     in property <string>  name;
@@ -12,10 +13,13 @@ export component FileRow {
     in property <bool>    is_reference: false;
     in property <bool>    is_even: false;
     in property <bool>    extra_as_line2: false;
+    in property <bool>    has_group_actions: false;
     callback toggle_checked();
     callback long_pressed();
     callback open_item();
     callback open_parent();
+    callback ignore_group();
+    callback compare_group();
 
     // Suppresses the clicked event that fires right after the long-press timer.
     property <bool> lp_fired: false;
@@ -41,7 +45,7 @@ export component FileRow {
         }
     }
 
-    height: root.is_header ? 36px : 80px;
+    height: root.is_header ? (root.has_group_actions ? 42px : 36px) : 80px;
 
     Rectangle {
         background: root.is_header
@@ -124,9 +128,9 @@ export component FileRow {
         }
         if root.is_header : HorizontalLayout {
             padding-left: 12px;
-            padding-right: 12px;
-            alignment: LayoutAlignment.start;
-            spacing: 4px;
+            padding-right: 8px;
+            alignment: LayoutAlignment.space-between;
+            spacing: 6px;
             Text {
                 text: root.name;
                 color: CediniaColors.text_secondary;
@@ -134,6 +138,49 @@ export component FileRow {
                 font-weight: Fonts.bold;
                 vertical-alignment: TextVerticalAlignment.center;
                 overflow: elide;
+                horizontal-stretch: 1.0;
+            }
+            if root.has_group_actions : HorizontalLayout {
+                spacing: 6px;
+                alignment: LayoutAlignment.center;
+
+                Rectangle {
+                    height: 30px;
+                    width: hdr_ign_lbl.preferred-width + 16px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: CediniaColors.border;
+                    background: hdr_ign_ta.has-hover ? CediniaColors.bg_elevated : CediniaColors.bg_surface;
+                    hdr_ign_ta := TouchArea {
+                        clicked => { root.ignore_group(); }
+                    }
+                    hdr_ign_lbl := Text {
+                        text: Translations.ignore_label_text;
+                        color: CediniaColors.text_primary;
+                        font-size: Fonts.caption;
+                        font-weight: Fonts.semibold;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
+
+                Rectangle {
+                    height: 30px;
+                    width: hdr_cmp_lbl.preferred-width + 16px;
+                    border-radius: 6px;
+                    background: hdr_cmp_ta.has-hover ? CediniaColors.accent.brighter(0.12) : CediniaColors.accent_muted;
+                    hdr_cmp_ta := TouchArea {
+                        clicked => { root.compare_group(); }
+                    }
+                    hdr_cmp_lbl := Text {
+                        text: Translations.compare_label_text;
+                        color: CediniaColors.accent_light;
+                        font-size: Fonts.caption;
+                        font-weight: Fonts.bold;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
             }
         }
 

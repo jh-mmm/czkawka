@@ -291,54 +291,55 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
             let del_set: std::collections::HashSet<String> = deleted.iter().cloned().collect();
             if !del_set.is_empty() {
                 let tool = win.global::<AppState>().get_active_tool();
-                let model = get_model_for_tool(win, tool);
-                let vm = vm_file_entry(&model);
-                let mut items: Vec<FileEntry> = vm.iter().collect();
-                items.retain(|e| {
-                    if e.is_header {
-                        return true;
-                    }
-                    let name = e.val_str.row_data(0).map_or_else(
-                        || panic!("Expected name in val_str[0] - {:?}", e.val_str),
-                        |s| s.to_string(),
-                    );
-                    let path = e.val_str.row_data(1).map_or_else(
-                        || panic!("Expected path in val_str[1] - {:?}", e.val_str),
-                        |s| s.to_string(),
-                    );
-                    let full = if path.is_empty() {
-                        name
-                    } else {
-                        format!("{path}/{name}")
-                    };
-                    !del_set.contains(&full)
-                });
-
-                loop {
-                    let mut removed = false;
-                    let mut i = 0;
-                    while i < items.len() {
-                        if items[i].is_header {
-                            let group_len = items[i + 1..].iter().take_while(|e| !e.is_header).count();
-                            if group_len <= 1 {
-                                let end = i + 1 + group_len;
-                                items.drain(i..end);
-                                removed = true;
-                                continue;
-                            }
-                        }
-                        i += 1;
-                    }
-                    if !removed {
-                        break;
-                    }
-                }
-                vm.set_vec(items);
-                win.global::<AppState>().set_selected_count(0);
-
-                // Guard by tool: rebuilding for other tools would wipe loaded similar-images results.
                 if tool == ActiveTool::SimilarImages {
+                    // Rebuild both flat and gallery models from the consistent pre-delete
+                    // models so item.flat_idx -> old_flat val_int lookups remain valid.
                     rebuild_similar_images_after_delete(win, &del_set);
+                } else {
+                    let model = get_model_for_tool(win, tool);
+                    let vm = vm_file_entry(&model);
+                    let mut items: Vec<FileEntry> = vm.iter().collect();
+                    items.retain(|e| {
+                        if e.is_header {
+                            return true;
+                        }
+                        let name = e.val_str.row_data(0).map_or_else(
+                            || panic!("Expected name in val_str[0] - {:?}", e.val_str),
+                            |s| s.to_string(),
+                        );
+                        let path = e.val_str.row_data(1).map_or_else(
+                            || panic!("Expected path in val_str[1] - {:?}", e.val_str),
+                            |s| s.to_string(),
+                        );
+                        let full = if path.is_empty() {
+                            name
+                        } else {
+                            format!("{path}/{name}")
+                        };
+                        !del_set.contains(&full)
+                    });
+
+                    loop {
+                        let mut removed = false;
+                        let mut i = 0;
+                        while i < items.len() {
+                            if items[i].is_header {
+                                let group_len = items[i + 1..].iter().take_while(|e| !e.is_header).count();
+                                if group_len <= 1 {
+                                    let end = i + 1 + group_len;
+                                    items.drain(i..end);
+                                    removed = true;
+                                    continue;
+                                }
+                            }
+                            i += 1;
+                        }
+                        if !removed {
+                            break;
+                        }
+                    }
+                    vm.set_vec(items);
+                    win.global::<AppState>().set_selected_count(0);
                 }
             }
 

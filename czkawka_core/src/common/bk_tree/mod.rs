@@ -107,6 +107,52 @@ impl<K, M: Metric<K>> BKTree<K, M> {
         }
     }
 
+    /// Finds all keys within `tolerance` of `key`, reusing `candidates` buffer to avoid
+    /// per-query heap allocations.
+    pub fn find_into<'a, Q: ?Sized, F>(
+        &'a self,
+        key: &Q,
+        tolerance: u32,
+        candidates: &mut Vec<u32>,
+        mut on_match: F,
+    ) where
+        K: Borrow<Q>,
+        M: Metric<Q>,
+        F: FnMut(u32, &'a K),
+    {
+        candidates.clear();
+        if self.nodes.is_empty() {
+            return;
+        }
+        candidates.push(0);
+        while let Some(candidate) = candidates.pop() {
+            let Some(current) = self.nodes.get(candidate as usize) else {
+                continue;
+            };
+            let distance_cutoff = current.max_child_distance().saturating_add(tolerance);
+            let Some(distance) = self
+                .metric
+                .threshold_distance(key, current.key.borrow(), distance_cutoff)
+            else {
+                continue;
+            };
+            let min_distance = distance.saturating_sub(tolerance);
+            let max_distance = distance.saturating_add(tolerance);
+            let first = current
+                .children
+                .partition_point(|(child_distance, _)| *child_distance < min_distance);
+            let last = current
+                .children
+                .partition_point(|(child_distance, _)| *child_distance <= max_distance);
+            if let Some(matching_children) = current.children.get(first..last) {
+                candidates.extend(matching_children.iter().map(|(_, index)| *index));
+            }
+            if distance <= tolerance {
+                on_match(distance, &current.key);
+            }
+        }
+    }
+
     pub fn find_exact<Q: ?Sized>(&self, key: &Q) -> Option<&K>
     where
         K: Borrow<Q>,

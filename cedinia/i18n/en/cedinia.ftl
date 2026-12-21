@@ -148,7 +148,7 @@ settings_similar_images_header = SIMILAR IMAGES
 settings_similarity_preset = Similarity threshold
 settings_similarity_desc = Very High = only near-identical
 settings_hash_size = Hash size
-settings_hash_size_desc = Larger size means fewer false positives but also fewer results
+settings_hash_size_desc = 8 is recommended for pHash (best compression/resize tolerance); larger sizes are stricter and slower
 settings_hash_alg = Hash algorithm
 settings_image_filter = Resize filter
 settings_geometric_invariance = Geometric invariance
@@ -329,6 +329,9 @@ option_max_size_unlimited = Unlimited
 option_audio_preset_identical = Identical
 option_audio_preset_clip = Clip in longer
 option_audio_preset_similar = Similar
+option_geom_off = Off
+option_geom_mirror_flip = Mirror + Flip
+option_geom_mirror_flip_rotate90 = Mirror + Flip + Rotate 90°
 
 # Volume labels (shown in the directories screen)
 volume_internal_storage = Internal Storage
@@ -373,7 +376,10 @@ compare_mode_overlay = Overlay
 compare_mode_diff = Diff
 compare_res_mismatch = Different resolutions - diff may be inaccurate
 ignore_label = Ignore
+undo_label = Undo
+ignore_undo_banner = Group ignored
 settings_ignored_groups = Ignored similar groups
 settings_ignored_groups_desc = Reappear automatically if files or hashes change
 settings_clear_ignored_groups = Clear
+diag_confirm_clear_ignored_groups = Clear all ignored similar-image groups?
 

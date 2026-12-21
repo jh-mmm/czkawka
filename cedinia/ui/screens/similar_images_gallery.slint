@@ -18,9 +18,9 @@ import { ListView } from "std-widgets.slint";
 component GroupIgnoreBtn inherits Rectangle {
     in property <int> group_idx;
 
-    height: 28px;
-    width: lbl.preferred-width + 20px;
-    border-radius: 6px;
+    height: 34px;
+    width: lbl.preferred-width + 22px;
+    border-radius: 7px;
     border-width: 1px;
     border-color: CediniaColors.fg_on_accent.with-alpha(0.35);
     background: ta.has-hover ? CediniaColors.accent.darker(0.22) : CediniaColors.accent.darker(0.12);
@@ -43,9 +43,9 @@ component GroupIgnoreBtn inherits Rectangle {
 component GroupCompareBtn inherits Rectangle {
     in property <int> group_idx;
 
-    height: 28px;
-    width: lbl.preferred-width + 20px;
-    border-radius: 6px;
+    height: 34px;
+    width: lbl.preferred-width + 22px;
+    border-radius: 7px;
     background: ta.has-hover ? CediniaColors.accent.brighter(0.12) : CediniaColors.accent.with-alpha(0.75);
     animate background { duration: 80ms; }
 
@@ -69,6 +69,8 @@ component GalleryImageCell {
     in property <string> img_size;
     in property <[string]> img_val_str: [];
     in property <string> img_full_path: "";
+    in property <int>    group_idx;
+    in property <int>    item_idx;
     in property <int>    flat_idx;
     in property <bool>   checked: false;
     in property <bool>   is_reference: false;
@@ -121,8 +123,8 @@ component GalleryImageCell {
         clicked => {
             if (root.lp_fired) {
                 root.lp_fired = false;
-            } else {
-                AppState.toggle_file_checked(root.flat_idx);
+            } else if (!root.is_reference) {
+                AppState.toggle_gallery_item_checked(root.group_idx, root.item_idx, root.flat_idx);
             }
         }
         pointer-event(e) => {
@@ -198,7 +200,25 @@ component GalleryImageCell {
                 animate border-width { duration: 100ms; }
             }
 
-            if root.checked : Rectangle {
+            if root.is_reference : Rectangle {
+                x: parent.width - 30px;
+                y: 6px;
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: CediniaColors.reference_border;
+                z: 5;
+                Text {
+                    text: "R";
+                    color: CediniaColors.fg_on_accent;
+                    font-size: Fonts.caption;
+                    font-weight: Fonts.bold;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+            }
+
+            if root.checked && !root.is_reference : Rectangle {
                 x: parent.width - 30px;
                 y: 6px;
                 width: 24px;
@@ -336,8 +356,6 @@ export component SimilarImagesGallery {
     property <string> ctx_open_folder:  "";
     property <string> ctx_item_name:    "";
 
-    property <bool> _h_locked: false;
-
 
     VerticalLayout {
         spacing: 0px;
@@ -374,7 +392,7 @@ export component SimilarImagesGallery {
                 spacing: 6px;
 
                 Rectangle {
-                    height: 34px;
+                    height: 42px;
                     border-radius: 8px;
                     background: CediniaColors.accent.with-alpha(0.85);
 
@@ -383,7 +401,7 @@ export component SimilarImagesGallery {
                         x: 12px;
                         y: 0px;
                         height: parent.height;
-                        width: max(0px, parent.width - 24px - compare_btn.width - ignore_btn.width - 14px);
+                        width: max(0px, parent.width - 28px - compare_btn.width - ignore_btn.width - 16px);
                         text: group.label;
                         color: CediniaColors.fg_on_accent;
                         font-size: Fonts.body_lg;
@@ -395,7 +413,7 @@ export component SimilarImagesGallery {
                     // Ignore button (immediately to the left of Compare button)
                     ignore_btn := GroupIgnoreBtn {
                         group_idx: group_idx;
-                        x: compare_btn.x - self.width - 6px;
+                        x: compare_btn.x - self.width - 8px;
                         y: (parent.height - self.height) / 2;
                     }
 
@@ -413,9 +431,6 @@ export component SimilarImagesGallery {
                     handle-swipe-right: true;
                     height: 244px;
                     swiped => {
-                        // Horizontal gesture finished - release the lock so the
-                        // outer ListView can handle verticals again.
-                        root._h_locked = false;
                         self.committed_x = self.committed_x + self.current-position.x - self.pressed-position.x;
                         if self.committed_x > 0px { self.committed_x = 0px; }
                         if hl.preferred-width <= sgr.width {
@@ -436,16 +451,17 @@ export component SimilarImagesGallery {
                                     live_offset: sgr.current-position.x - sgr.pressed-position.x;
                                 }
                             ]
-                            for img in group.items : GalleryImageCell {
+                            for img[item_idx] in group.items : GalleryImageCell {
                                 thumbnail:       img.thumbnail;
                                 img_name:        img.name;
                                 img_size:        img.size;
                                 img_val_str:     img.val_str;
                                 img_full_path:   img.full_path;
+                                group_idx:       group_idx;
+                                item_idx:        item_idx;
                                 flat_idx:        img.flat_idx;
                                 checked:         img.checked;
                                 is_reference:    img.is_reference;
-                                // Cancel long-press when either the horizontal or the
                                 any_sgr_swiping: sgr.swiping;
                                 cell_long_pressed(f, d, n) => {
                                     root.ctx_open_file   = f;
@@ -456,14 +472,6 @@ export component SimilarImagesGallery {
                             }
                         }
                     }
-                }
-
-                // Track horizontal swipe state.
-                // Safe: depends only on sgr.swiping - no layout properties.
-                property <bool> _row_swiping: sgr.swiping;
-                changed _row_swiping => {
-                    if _row_swiping { root._h_locked = true; }
-                    // Do NOT clear on false - only swiped() clears the lock.
                 }
 
                 Rectangle { height: 1px; background: CediniaColors.divider; }
@@ -633,6 +641,52 @@ export component SimilarImagesGallery {
         }
     }
 
+
+    if AppState.ignore_undo_visible : Rectangle {
+        x: 16px;
+        y: root.height - self.height - 84px;
+        width: min(root.width - 32px, 340px);
+        height: 44px;
+        z: 22;
+        border-radius: 10px;
+        background: CediniaColors.bg_elevated;
+        border-width: 1px;
+        border-color: CediniaColors.accent;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: CediniaColors.shadow_lg;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 8px;
+            alignment: LayoutAlignment.space-between;
+
+            Text {
+                text: Translations.ignore_undo_banner_text;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: TextOverflow.elide;
+                horizontal-stretch: 1.0;
+            }
+
+            TouchButton {
+                label: Translations.undo_label_text;
+                min_h: 32px;
+                bg: CediniaColors.accent_muted;
+                fg: CediniaColors.accent_light;
+                clicked => { AppState.undo_ignore_similar_group(); }
+            }
+
+            TouchButton {
+                label: "×";
+                min_h: 32px;
+                bg: transparent;
+                fg: CediniaColors.text_secondary;
+                clicked => { AppState.ignore_undo_visible = false; }
+            }
+        }
+    }
 
     ScanFab {
         x: root.width - self.width - 16px;

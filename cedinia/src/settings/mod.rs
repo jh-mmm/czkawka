@@ -15,7 +15,7 @@ fn default_hash_type() -> String {
     "blake3".to_string()
 }
 fn default_hash_size() -> String {
-    "16".to_string()
+    "8".to_string()
 }
 fn ttrue() -> bool {
     true

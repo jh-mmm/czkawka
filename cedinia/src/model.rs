@@ -107,16 +107,19 @@ pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &st
                 })
                 .collect();
 
-            if surviving.is_empty() {
+            // Drop singleton groups (fewer than 2 surviving images) or groups left with only reference images.
+            if surviving.len() < 2 || surviving.iter().all(|item| item.is_reference) {
                 continue;
             }
+
+            let updated_label = SharedString::from(crate::flc!("similar_images_group_header", count = surviving.len()));
 
             new_flat.push(FileEntry {
                 checked: false,
                 is_header: true,
                 is_reference: false,
                 val_str: ModelRc::new(VecModel::from(vec![
-                    group.label.clone(),
+                    updated_label.clone(),
                     SharedString::default(),
                     SharedString::default(),
                     SharedString::default(),
@@ -142,7 +145,7 @@ pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &st
             }
 
             new_groups.push(SimilarGroupCard {
-                label: group.label,
+                label: updated_label,
                 items: ModelRc::new(VecModel::from(final_items)),
             });
         }
@@ -150,7 +153,13 @@ pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &st
 
     win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
     win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
-    win.global::<AppState>().set_selected_count(0);
+    crate::ignored_similar_images::clear_undo_buffer();
+    let state = win.global::<AppState>();
+    state.set_selected_count(0);
+    state.set_ignore_undo_visible(false);
+    if state.get_compare_visible() {
+        crate::compare::close_compare(win);
+    }
 }
 
 #[cfg(test)]

@@ -174,7 +174,7 @@ pub enum ScanResult {
     Progress(ProgressUpdate),
     DuplicateFiles(Vec<FileItem>),
     EmptyFolders(Vec<FileItem>),
-    SimilarImages(Vec<FileItem>),
+    SimilarImages(u32, Vec<FileItem>),
     EmptyFiles(Vec<FileItem>),
     TemporaryFiles(Vec<FileItem>),
     BigFiles(Vec<FileItem>),
@@ -285,7 +285,7 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                     &handler,
                     scan_id,
                 );
-                handler.on_result(ScanResult::SimilarImages(items));
+                handler.on_result(ScanResult::SimilarImages(scan_id, items));
                 handler.on_result(ScanResult::Finished(scan_id));
             }
             ScanRequest::EmptyFiles { dirs, filters } => {

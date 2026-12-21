@@ -35,6 +35,7 @@ pub(crate) fn wire_scan(
     excluded_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     referenced_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     scan_gen: Arc<AtomicU32>,
+    thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
 ) {
     {
         let weak = window.as_weak();
@@ -44,9 +45,13 @@ pub(crate) fn wire_scan(
         let stop = stop_flag.clone();
         let tx = scan_tx.clone();
         let scan_gen2 = scan_gen;
+        let thumb_cancel_scan = Arc::clone(&thumb_cancel);
         window.global::<AppState>().on_scan_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_scan_requested");
             scan_gen2.fetch_add(1, Ordering::SeqCst);
+            if let Ok(guard) = thumb_cancel_scan.lock() {
+                guard.store(true, Ordering::Relaxed);
+            }
             win.global::<AppState>().set_scan_state(ScanState::Scanning);
             win.global::<AppState>()
                 .set_status_message(SharedString::from(flc!("scanning_fallback")));
@@ -67,6 +72,9 @@ pub(crate) fn wire_scan(
         window.global::<AppState>().on_stop_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_stop_requested");
             stop.store(true, Ordering::Relaxed);
+            if let Ok(guard) = thumb_cancel.lock() {
+                guard.store(true, Ordering::Relaxed);
+            }
             let _ = tx.send(ScanRequest::Stop);
             win.global::<AppState>().set_scan_state(ScanState::Stopping);
         });
@@ -106,6 +114,8 @@ fn clear_tool_results(win: &MainWindow, tool: ActiveTool) {
         ActiveTool::SimilarImages => {
             win.set_similar_images_model(empty_entries());
             win.set_similar_images_groups(ModelRc::new(VecModel::<SimilarGroupCard>::from(Vec::new())));
+            crate::ignored_similar_images::clear_undo_buffer();
+            win.global::<AppState>().set_ignore_undo_visible(false);
         }
         ActiveTool::EmptyFiles => win.set_empty_files_model(empty_entries()),
         ActiveTool::TemporaryFiles => win.set_temporary_files_model(empty_entries()),
@@ -218,7 +228,7 @@ fn build_scan_request(
                     s.get_similarity_preset(),
                     SimilarityPreset::Medium,
                 ),
-                hash_size: StringComboBoxItems::value_from_idx(&items.hash_size, s.get_hash_size_idx(), 16),
+                hash_size: StringComboBoxItems::value_from_idx(&items.hash_size, s.get_hash_size_idx(), 8),
                 hash_alg: hash_opt.alg,
                 use_dct: hash_opt.use_dct,
                 image_filter: StringComboBoxItems::value_from_idx(

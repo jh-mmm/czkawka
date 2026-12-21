@@ -142,12 +142,26 @@ fn compute_diff_image(left_path: &str, right_path: &str) -> Option<RawPixels> {
         .iter()
         .zip(right_data.as_chunks::<4>().0.iter())
     {
-        let dr = (lp[0] as f32 - rp[0] as f32).powi(2);
-        let dg = (lp[1] as f32 - rp[1] as f32).powi(2);
-        let db = (lp[2] as f32 - rp[2] as f32).powi(2);
-        let val = ((dr + dg + db) / (3.0 * 255.0_f32 * 255.0_f32)).sqrt() * 255.0;
-        let val = val.clamp(0.0, 255.0) as u8;
-        out.extend_from_slice(&[val, val, val, 255]);
+        let dr = (f32::from(lp[0]) - f32::from(rp[0])).powi(2);
+        let dg = (f32::from(lp[1]) - f32::from(rp[1])).powi(2);
+        let db = (f32::from(lp[2]) - f32::from(rp[2])).powi(2);
+        // Gamma-boosted perceptual heatmap so subtle compression/sharpness differences stand out.
+        let norm = ((dr + dg + db) / (3.0 * 255.0_f32 * 255.0_f32)).sqrt().clamp(0.0, 1.0);
+        let boosted = norm.powf(0.55);
+        let (r, g, b) = if boosted < 0.04 {
+            let v = (boosted * 25.0 * 24.0) as u8;
+            (v, v, v)
+        } else if boosted < 0.35 {
+            let t = (boosted - 0.04) / 0.31;
+            ((t * 40.0) as u8, (60.0 + t * 140.0) as u8, (140.0 + t * 115.0) as u8)
+        } else if boosted < 0.7 {
+            let t = (boosted - 0.35) / 0.35;
+            ((40.0 + t * 215.0) as u8, (200.0 + t * 55.0) as u8, (255.0 * (1.0 - t)) as u8)
+        } else {
+            let t = (boosted - 0.7) / 0.3;
+            (255u8, (255.0 * (1.0 - t * 0.85)) as u8, (t * 40.0) as u8)
+        };
+        out.extend_from_slice(&[r, g, b, 255]);
     }
 
     Some(RawPixels {
@@ -159,6 +173,8 @@ fn compute_diff_image(left_path: &str, right_path: &str) -> Option<RawPixels> {
 
 pub fn wire_compare(app: &MainWindow) {
     wire_compare_open(app);
+    wire_compare_open_by_flat_idx(app);
+    wire_compare_close(app);
     wire_compare_set_left(app);
     wire_compare_set_right(app);
     wire_compare_toggle_checkbox(app);
@@ -169,11 +185,53 @@ pub fn wire_compare(app: &MainWindow) {
     wire_compare_compute_diff(app);
 }
 
+pub(crate) fn close_compare(app: &MainWindow) {
+    request_cancel();
+    let _ = next_open_gen();
+    let _ = next_set_left_gen();
+    let _ = next_set_right_gen();
+    let _ = next_diff_gen();
+    let state = app.global::<AppState>();
+    state.set_compare_visible(false);
+    state.set_compare_loading(false);
+    state.set_compare_cancelling(false);
+    state.set_compare_left_image(slint::Image::default());
+    state.set_compare_right_image(slint::Image::default());
+    state.set_compare_diff_image(slint::Image::default());
+    state.set_compare_images(ModelRc::new(VecModel::from(Vec::new())));
+}
+
 fn wire_compare_open(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_open(move |group_idx| {
-        let app = weak.upgrade().expect("wire_compare_open: upgrade failed");
-        open_group(&app, group_idx as usize);
+        if let Some(app) = weak.upgrade()
+            && let Ok(idx) = usize::try_from(group_idx)
+        {
+            open_group(&app, idx);
+        }
+    });
+}
+
+fn wire_compare_open_by_flat_idx(app: &MainWindow) {
+    let weak = app.as_weak();
+    app.global::<AppState>().on_compare_open_by_flat_idx(move |flat_idx| {
+        if let Some(app) = weak.upgrade()
+            && let Ok(idx) = usize::try_from(flat_idx)
+        {
+            let flat_model = app.get_similar_images_model();
+            if let Some(group_idx) = crate::ignored_similar_images::group_index_for_flat_header(&flat_model, idx) {
+                open_group(&app, group_idx);
+            }
+        }
+    });
+}
+
+fn wire_compare_close(app: &MainWindow) {
+    let weak = app.as_weak();
+    app.global::<AppState>().on_compare_close(move || {
+        if let Some(app) = weak.upgrade() {
+            close_compare(&app);
+        }
     });
 }
 
@@ -205,15 +263,13 @@ fn wire_compare_set_left(app: &MainWindow) {
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
-            weak2
-                .upgrade_in_event_loop(move |app| {
-                    if gen_counter.load(Ordering::Relaxed) == gen_val
-                        && let Some(raw) = raw
-                    {
-                        app.global::<AppState>().set_compare_left_image(raw.into_slint_image());
-                    }
-                })
-                .expect("set_left: upgrade_in_event_loop failed");
+            let _ = weak2.upgrade_in_event_loop(move |app| {
+                if gen_counter.load(Ordering::Relaxed) == gen_val
+                    && let Some(raw) = raw
+                {
+                    app.global::<AppState>().set_compare_left_image(raw.into_slint_image());
+                }
+            });
         });
     });
 }
@@ -246,15 +302,13 @@ fn wire_compare_set_right(app: &MainWindow) {
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
-            weak2
-                .upgrade_in_event_loop(move |app| {
-                    if gen_counter.load(Ordering::Relaxed) == gen_val
-                        && let Some(raw) = raw
-                    {
-                        app.global::<AppState>().set_compare_right_image(raw.into_slint_image());
-                    }
-                })
-                .expect("set_right: upgrade_in_event_loop failed");
+            let _ = weak2.upgrade_in_event_loop(move |app| {
+                if gen_counter.load(Ordering::Relaxed) == gen_val
+                    && let Some(raw) = raw
+                {
+                    app.global::<AppState>().set_compare_right_image(raw.into_slint_image());
+                }
+            });
         });
     });
 }
@@ -274,6 +328,9 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
         let item = images_model
             .row_data(cidx)
             .unwrap_or_else(|| panic!("wire_compare_toggle_checkbox: invalid compare_idx {cidx}"));
+        if item.is_reference {
+            return;
+        }
         let new_checked = !item.checked;
         let flat_idx = item.flat_idx as usize;
         let group_idx = item.group_idx as usize;
@@ -287,6 +344,9 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
                 flat_model.row_count()
             )
         });
+        if row.is_header || row.is_reference {
+            return;
+        }
         row.checked = new_checked;
         flat_model.set_row_data(flat_idx, row);
 
@@ -341,6 +401,10 @@ fn wire_compare_swap(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_swap(move || {
         let app = weak.upgrade().expect("wire_compare_swap: upgrade failed");
+        // Invalidate any in-flight async loads so stale images cannot overwrite the swapped sides.
+        let _ = next_set_left_gen();
+        let _ = next_set_right_gen();
+        let _ = next_diff_gen();
         let state = app.global::<AppState>();
         let li = state.get_compare_left_idx();
         let ri = state.get_compare_right_idx();
@@ -387,15 +451,13 @@ fn wire_compare_compute_diff(app: &MainWindow) {
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
-            weak2
-                .upgrade_in_event_loop(move |app| {
-                    if gen_counter.load(Ordering::Relaxed) == gen_val
-                        && let Some(raw) = diff
-                    {
-                        app.global::<AppState>().set_compare_diff_image(raw.into_slint_image());
-                    }
-                })
-                .expect("compare_compute_diff: upgrade_in_event_loop failed");
+            let _ = weak2.upgrade_in_event_loop(move |app| {
+                if gen_counter.load(Ordering::Relaxed) == gen_val
+                    && let Some(raw) = diff
+                {
+                    app.global::<AppState>().set_compare_diff_image(raw.into_slint_image());
+                }
+            });
         });
     });
 }
@@ -445,7 +507,8 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
             size: item.size.clone(),
             dims: get_str(crate::common::StrDataSimilarImages::DimsDisplay as usize),
             modified: get_str(crate::common::STR_IDX_MODIFIED),
-            checked: live_checked,
+            checked: live_checked && !item.is_reference,
+            is_reference: item.is_reference,
             thumbnail: item.thumbnail.clone(),
             flat_idx: item.flat_idx,
             group_idx: group_idx as i32,
@@ -460,8 +523,14 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     let right_path = compare_data
         .get(right_idx as usize)
         .map_or_default(|s| s.path.to_string());
+    let load_total = if left_path == right_path { 1 } else { 2 };
+
+    let _ = next_set_left_gen();
+    let _ = next_set_right_gen();
+    let _ = next_diff_gen();
 
     state.set_compare_current_group_idx(group_idx as i32);
+    state.set_compare_total_groups(groups.row_count() as i32);
     state.set_compare_images(ModelRc::new(VecModel::from(compare_data)));
     state.set_compare_left_idx(left_idx);
     state.set_compare_right_idx(right_idx);
@@ -471,7 +540,7 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     state.set_compare_loading(true);
     state.set_compare_cancelling(false);
     state.set_compare_loading_current(0);
-    state.set_compare_loading_total(total);
+    state.set_compare_loading_total(load_total);
     state.set_compare_visible(true);
 
     // RawPixels (not slint::Image) crosses the thread boundary - slint::Image isn't Send.
@@ -481,16 +550,23 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
 
     thread::spawn(move || {
         if cancel.load(Ordering::Relaxed) {
-            // Explicit user cancel - still the current group, so close the overlay.
             if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
-                weak.upgrade_in_event_loop(|app| finish_cancel(&app))
-                    .expect("open_group cancel1: upgrade failed");
+                let _ = weak.upgrade_in_event_loop(|app| close_compare(&app));
             }
             return;
         }
 
         let left_full = load_raw_image(&left_path, 1200, 900);
-        let right_full = if left_path == right_path {
+        if !cancel.load(Ordering::Relaxed) && open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
+            let gen_for_progress = Arc::clone(&open_gen_counter);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if gen_for_progress.load(Ordering::Relaxed) == open_gen_val {
+                    app.global::<AppState>().set_compare_loading_current(1);
+                }
+            });
+        }
+
+        let right_full = if left_path == right_path || cancel.load(Ordering::Relaxed) {
             None
         } else {
             load_raw_image(&right_path, 1200, 900)
@@ -498,13 +574,12 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
 
         if cancel.load(Ordering::Relaxed) {
             if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
-                weak.upgrade_in_event_loop(|app| finish_cancel(&app))
-                    .expect("open_group cancel2: upgrade failed");
+                let _ = weak.upgrade_in_event_loop(|app| close_compare(&app));
             }
             return;
         }
 
-        weak.upgrade_in_event_loop(move |app| {
+        let _ = weak.upgrade_in_event_loop(move |app| {
             // Stale: a newer open_group call superseded this one; discard results.
             if open_gen_counter.load(Ordering::Relaxed) != open_gen_val {
                 return;
@@ -516,18 +591,11 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
             if let Some(raw) = right_full {
                 state.set_compare_right_image(raw.into_slint_image());
             }
+            state.set_compare_loading_current(load_total);
             state.set_compare_loading(false);
             state.set_compare_cancelling(false);
-        })
-        .expect("open_group finish: upgrade_in_event_loop failed");
+        });
     });
-}
-
-fn finish_cancel(app: &MainWindow) {
-    let state = app.global::<AppState>();
-    state.set_compare_loading(false);
-    state.set_compare_cancelling(false);
-    state.set_compare_visible(false);
 }
 
 fn update_compare_checked(images_model: &ModelRc<CompareImageData>, compare_idx: usize, new_checked: bool) {

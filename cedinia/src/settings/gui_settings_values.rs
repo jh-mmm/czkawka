@@ -299,13 +299,21 @@ impl StringComboBoxItems {
             ("lanczos3", "Lanczos3", FilterType::Lanczos3),
         ]);
 
-        let image_geometric_invariance = Self::convert(&[
-            ("off", "Off", GeometricInvariance::Off),
-            ("mirror_flip", "Mirror + Flip", GeometricInvariance::MirrorFlip),
+        let image_geometric_invariance = Self::convert_i18n(&[
+            (
+                "off",
+                GeometricInvariance::Off,
+                DisplaySpec::Translatable("option_geom_off"),
+            ),
+            (
+                "mirror_flip",
+                GeometricInvariance::MirrorFlip,
+                DisplaySpec::Translatable("option_geom_mirror_flip"),
+            ),
             (
                 "mirror_flip_rotate90",
-                "Mirror + Flip + Rotate 90",
                 GeometricInvariance::MirrorFlipRotate90,
+                DisplaySpec::Translatable("option_geom_mirror_flip_rotate90"),
             ),
         ]);
 

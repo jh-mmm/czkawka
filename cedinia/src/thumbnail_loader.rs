@@ -9,7 +9,7 @@ use std::{
 };
 
 use czkawka_core::common::image::{
-    ImgResizeOptions, LoadedImage, decode_png_as_rgba, encode_rgba_as_png, load_image_from_path,
+    ImgResizeOptions, LoadedImage, decode_thumbnail_as_rgba, encode_rgba_as_thumbnail, load_image_from_path,
 };
 use log::trace;
 
@@ -44,17 +44,31 @@ fn get_total_ram_mb() -> u64 {
 
 pub fn cache_limit_bytes() -> u64 {
     let ram_mb = get_total_ram_mb();
+    #[cfg(target_os = "android")]
     let limit_mb: u64 = if ram_mb <= 2048 {
-        256
+        48
     } else if ram_mb <= 4096 {
-        1024
+        96
     } else if ram_mb <= 8192 {
-        2048
+        160
     } else {
-        4096
+        256
+    };
+    #[cfg(not(target_os = "android"))]
+    let limit_mb: u64 = if ram_mb <= 2048 {
+        128
+    } else if ram_mb <= 4096 {
+        256
+    } else if ram_mb <= 8192 {
+        512
+    } else {
+        1024
     };
     limit_mb * 1024 * 1024
 }
+
+const MAX_DISK_THUMBNAIL_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+const MTIME_REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn thumbnail_cache_dir() -> PathBuf {
     #[cfg(target_os = "android")]
@@ -77,17 +91,16 @@ fn cache_key(path: &str, mtime_secs: u64, file_size: u64) -> String {
     path.hash(&mut h);
     mtime_secs.hash(&mut h);
     file_size.hash(&mut h);
-    format!("{:016x}.png", h.finish())
+    format!("{:016x}.thumb", h.finish())
 }
 
-fn try_read_png_cache(cache_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
-    decode_png_as_rgba(&std::fs::read(cache_path).ok()?).ok()
+fn try_read_thumbnail_cache(cache_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    decode_thumbnail_as_rgba(&std::fs::read(cache_path).ok()?).ok()
 }
 
-fn try_write_png_cache(cache_path: &Path, rgba: &[u8], w: u32, h: u32) {
+fn try_write_thumbnail_cache(cache_path: &Path, rgba: &[u8], w: u32, h: u32) {
     let tmp = cache_path.with_extension("tmp");
-    let written =
-        encode_rgba_as_png(rgba.to_vec(), w, h).and_then(|png| std::fs::write(&tmp, png).map_err(|e| e.to_string()));
+    let written = encode_rgba_as_thumbnail(rgba, w, h).and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()));
     if written.is_ok() {
         let _ = std::fs::rename(&tmp, cache_path);
     } else {
@@ -135,13 +148,20 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
 
     let cache_file = cache_dir.join(cache_key(path, mtime_secs, file_size));
 
-    if let Some(cached) = try_read_png_cache(&cache_file) {
-        let touched = std::fs::File::options()
-            .write(true)
-            .open(&cache_file)
-            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
-        if let Err(e) = touched {
-            trace!("Failed to refresh mtime of {}: {e}", cache_file.display());
+    if let Some(cached) = try_read_thumbnail_cache(&cache_file) {
+        let needs_touch = std::fs::metadata(&cache_file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age >= MTIME_REFRESH_INTERVAL);
+        if needs_touch {
+            let touched = std::fs::File::options()
+                .write(true)
+                .open(&cache_file)
+                .and_then(|f| f.set_modified(SystemTime::now()));
+            if let Err(e) = touched {
+                trace!("Failed to refresh mtime of {}: {e}", cache_file.display());
+            }
         }
         trace!("Loaded thumbnail from cache for {path} ({file_size} bytes)");
         return Some(cached);
@@ -169,7 +189,7 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
 
     if should_cache {
         trace!("Caching thumbnail for {path} at {w}x{h}");
-        try_write_png_cache(&cache_file, &raw, w, h);
+        try_write_thumbnail_cache(&cache_file, &raw, w, h);
     } else {
         trace!("Not caching thumbnail for {path} since it's smaller than 256x256 ({original_width}x{original_height})");
     }
@@ -212,12 +232,37 @@ pub fn cleanup_old_thumbnails() {
     let cutoff = SystemTime::now()
         .checked_sub(Duration::from_hours(720))
         .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut survivors: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
     if let Ok(entries) = std::fs::read_dir(&cache_dir) {
         for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata()
-                && meta.modified().is_ok_and(|t| t < cutoff)
-            {
-                let _ = std::fs::remove_file(entry.path());
+            let path = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                if !meta.is_file() {
+                    continue;
+                }
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if modified < cutoff {
+                    let _ = std::fs::remove_file(&path);
+                } else {
+                    let len = meta.len();
+                    total_bytes = total_bytes.saturating_add(len);
+                    survivors.push((modified, len, path));
+                }
+            }
+        }
+    }
+
+    if total_bytes > MAX_DISK_THUMBNAIL_CACHE_BYTES {
+        // Evict oldest cached thumbnails first until under the disk cap.
+        survivors.sort_unstable_by_key(|(mtime, _, _)| *mtime);
+        for (_, len, path) in survivors {
+            if total_bytes <= MAX_DISK_THUMBNAIL_CACHE_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(len);
             }
         }
     }
@@ -225,7 +270,7 @@ pub fn cleanup_old_thumbnails() {
 
 pub fn spawn_thumbnail_loader(
     tasks: Vec<(usize, usize, String)>,
-    tx: std::sync::mpsc::Sender<ThumbnailResult>,
+    tx: std::sync::mpsc::SyncSender<ThumbnailResult>,
     cancel: Arc<AtomicBool>,
     scan_id: u32,
 ) {

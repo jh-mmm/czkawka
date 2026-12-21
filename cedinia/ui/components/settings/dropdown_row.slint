@@ -3,6 +3,7 @@ import { CediniaColors } from "../../globals/colors.slint";
 import { AppState } from "../../globals/app_state.slint";
 
 export component DropdownRow {
+    in property <string>   label: "";
     in property <string>   description: "";
     in property <[string]> options;
     in-out property <int>  selected;
@@ -16,7 +17,9 @@ export component DropdownRow {
         spacing: 0px;
 
         Rectangle {
-            height: root.description == "" ? 56px : 72px;
+            height: root.label == ""
+                ? (root.description == "" ? 56px : 72px)
+                : max(56px, hdr_layout.preferred-height + 16px);
             background: row_ta.has-hover ? CediniaColors.bg_elevated : CediniaColors.bg_surface;
             animate background { duration: 100ms; }
 
@@ -24,20 +27,43 @@ export component DropdownRow {
                 clicked => { root.expanded = !root.expanded; }
             }
 
-            HorizontalLayout {
+            hdr_layout := HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 12px;
                 alignment: LayoutAlignment.center;
 
+                if root.label != "" : VerticalLayout {
+                    horizontal-stretch: 1.0;
+                    alignment: LayoutAlignment.center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.label;
+                        color: CediniaColors.text_primary;
+                        font-size: Fonts.subtitle;
+                        wrap: TextWrap.word-wrap;
+                    }
+                    if root.description != "" : Text {
+                        text: root.description;
+                        color: CediniaColors.text_secondary;
+                        font-size: Fonts.caption;
+                        wrap: TextWrap.word-wrap;
+                    }
+                }
+
                 Text {
-                    text: root.options[root.selected];
+                    text: (root.selected >= 0 && root.selected < root.options.length ? root.options[root.selected] : "")
+                        + (root.expanded ? " ▲" : " ▼");
                     color: CediniaColors.accent_light;
                     font-size: Fonts.body_lg;
                     font-weight: Fonts.bold;
                     vertical-alignment: TextVerticalAlignment.center;
+                    horizontal-alignment: root.label == "" ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
                     overflow: TextOverflow.elide;
-                    horizontal-stretch: 1.0;
+                    horizontal-stretch: root.label == "" ? 1.0 : 0.0;
                 }
             }
         }

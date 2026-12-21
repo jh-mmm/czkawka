@@ -50,6 +50,7 @@ export enum DiagConfirm {
     None,
     Thumbnails,
     Cache,
+    IgnoredGroups,
 }
 
 
@@ -73,17 +74,18 @@ export struct SimilarGroupCard {
 }
 
 export struct CompareImageData {
-    path:      string,
-    dir:       string,
-    name:      string,
-    size:      string,
-    dims:      string,
-    modified:  string,
-    checked:   bool,
-    thumbnail: image,
-    flat_idx:  int,
-    group_idx: int,
-    item_idx:  int,
+    path:         string,
+    dir:          string,
+    name:         string,
+    size:         string,
+    dims:         string,
+    modified:     string,
+    checked:      bool,
+    is_reference: bool,
+    thumbnail:    image,
+    flat_idx:     int,
+    group_idx:    int,
+    item_idx:     int,
 }
 export struct ProgressData {
     step_name: string,

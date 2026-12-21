@@ -283,7 +283,7 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
     )
     .with_dct(use_dct);
     let mut tool = SimilarImages::new(params);
-    tool.set_included_paths(dirs);
+    tool.set_included_paths(dirs.clone());
     apply_filters(&mut tool, filters);
     tool.search(stop, Some(&ptx));
     drop(ptx);
@@ -300,13 +300,27 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
         tool.get_similar_images().iter().cloned().map(|g| (None, g)).collect()
     };
 
-    groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config);
+    groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config, &dirs);
+
+    // Sort items inside each group so the highest-resolution / largest image is shown first.
+    for (_ref_img, dup_imgs) in &mut groups {
+        dup_imgs.sort_by(|a, b| {
+            let res_a = u64::from(a.width) * u64::from(a.height);
+            let res_b = u64::from(b.width) * u64::from(b.height);
+            res_b
+                .cmp(&res_a)
+                .then_with(|| b.size.cmp(&a.size))
+                .then_with(|| a.difference.cmp(&b.difference))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+    }
 
     groups.sort_by_key(|(ref_img, imgs)| {
         let total: u64 = imgs.iter().map(|i| i.size).sum::<u64>() + ref_img.as_ref().map_or(0, |i| i.size);
         Reverse(total)
     });
 
+    let total_bits = (u32::from(hash_size) * u32::from(hash_size)).max(1);
     let mut items: Vec<FileItem> = Vec::new();
     for (ref_img, dup_imgs) in groups {
         let group_len = dup_imgs.len() + usize::from(ref_img.is_some());
@@ -319,7 +333,8 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
         )));
 
         let make_img_item = |img: &ImagesEntry, is_reference: bool| {
-            let dims = format!("{}x{}  Δ{}", img.width, img.height, img.difference);
+            let sim_pct = (total_bits.saturating_sub(img.difference) * 100) / total_bits;
+            let dims = format!("{}x{} · {}% (Δ{})", img.width, img.height, sim_pct, img.difference);
             let (mod_hi, mod_lo) = size_to_hi_lo(img.modified_date);
             let (size_hi, size_lo) = size_to_hi_lo(img.size);
             let (hash_hi, hash_lo) = size_to_hi_lo(img.hash_signature);

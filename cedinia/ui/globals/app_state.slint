@@ -40,8 +40,8 @@ export global SimilarImagesSettings {
     in-out property <string> similarity_preset_value: "medium";
     in-out property <[string]> similarity_preset_options: ["Original", "V.High", "High", "Medium", "Low", "V.Low", "Min"];
 
-    in-out property <int>    hash_size_idx:           1;
-    in-out property <string> hash_size_value:         "16";
+    in-out property <int>    hash_size_idx:           0;
+    in-out property <string> hash_size_value:         "8";
     in-out property <[string]> hash_size_options:     ["8", "16", "32", "64"];
 
     in-out property <int>    hash_alg_idx:            0;
@@ -54,7 +54,7 @@ export global SimilarImagesSettings {
 
     in-out property <int>    geometric_invariance_idx:       0;
     in-out property <string> geometric_invariance_value:     "off";
-    in-out property <[string]> geometric_invariance_options: ["Off", "Mirror + Flip", "Mirror + Flip + Rotate 90"];
+    in-out property <[string]> geometric_invariance_options: ["Off", "Mirror + Flip", "Mirror + Flip + Rotate 90°"];
 
     in-out property <bool>   ignore_same_size:        false;
     in-out property <bool>   ignore_same_resolution:  false;
@@ -163,6 +163,7 @@ export global AppState {
     callback select_lowest_resolution_per_group();
     callback select_all_except_lowest_resolution();
     callback toggle_file_checked(int);
+    callback toggle_gallery_item_checked(int, int, int); // (group_idx, item_idx, flat_idx)
     callback pick_include_dir();
     callback pick_exclude_dir();
     callback add_include_dir(string);
@@ -285,8 +286,12 @@ export global AppState {
     in-out property <image>              compare_diff_image;
     in-out property <[CompareImageData]> compare_images:           [];
     in-out property <int>                compare_current_group_idx: 0;
+    in-out property <int>                compare_total_groups:      0;
+    in-out property <bool>               ignore_undo_visible:       false;
 
     callback compare_open(int);           // group_idx in similar_images_groups
+    callback compare_open_by_flat_idx(int); // header flat_idx in similar_images_model
+    callback compare_close();
     callback compare_set_left(int);       // compare_idx
     callback compare_set_right(int);      // compare_idx
     callback compare_toggle_checkbox(int); // compare_idx
@@ -296,5 +301,7 @@ export global AppState {
     callback compare_cancel_load();
     callback compare_compute_diff();
     callback ignore_similar_group(int);        // group_idx in similar_images_groups
+    callback ignore_similar_group_by_flat_idx(int); // header flat_idx in similar_images_model
+    callback undo_ignore_similar_group();
     callback clear_ignored_similar_groups();
 }

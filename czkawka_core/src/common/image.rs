@@ -1,6 +1,6 @@
 use std::{panic, path::Path};
 
-use imagia::{ColorType, Decode, Encode, Format, Image, Limits, ops::Filter};
+use imagia::{ColorType, Decode, Encode, Format, Image, Limits, Subsampling, ops::Filter};
 use log::{error, trace};
 
 use crate::{
@@ -8,8 +8,16 @@ use crate::{
     flc,
 };
 
+#[cfg(target_os = "android")]
+const MAXIMUM_IMAGE_PIXELS: u32 = 250_000_000;
+#[cfg(not(target_os = "android"))]
 const MAXIMUM_IMAGE_PIXELS: u32 = 2_000_000_000;
+
 const MAXIMUM_IMAGE_FILE_SIZE: u64 = 500 * 1024 * 1024;
+
+#[cfg(target_os = "android")]
+const MAXIMUM_DECODED_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(not(target_os = "android"))]
 const MAXIMUM_DECODED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const IMAGIA_ISSUES_URL: &str = "https://github.com/qarmin/imagia/issues";
 
@@ -153,6 +161,40 @@ pub fn encode_rgba_as_png(rgba: Vec<u8>, width: u32, height: u32) -> Result<Vec<
 pub fn decode_png_as_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     let image = Decode::new(bytes)
         .format(Format::Png)
+        .limits(decode_limits())
+        .threads(1)
+        .run()
+        .map_err(|e| e.to_string())?;
+    let (width, height) = (image.width(), image.height());
+    Ok((image.into_rgba8(), width, height))
+}
+
+/// Encodes an RGBA thumbnail for disk caching: uses fast, compact JPEG when opaque
+/// and falls back to PNG when any pixel has transparency.
+pub fn encode_rgba_as_thumbnail(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let has_transparency = pixels.iter().any(|&[_, _, _, a]| a < 255);
+    if has_transparency {
+        encode_rgba_as_png(rgba.to_vec(), width, height)
+    } else {
+        let mut rgb = Vec::with_capacity(pixels.len() * 3);
+        for &[r, g, b, _] in pixels {
+            rgb.extend_from_slice(&[r, g, b]);
+        }
+        Image::from_u8(width, height, ColorType::Rgb, rgb)
+            .and_then(|image| {
+                image.encode(Encode::Jpeg {
+                    quality: 82,
+                    subsampling: Subsampling::S420,
+                })
+            })
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Decodes a cached thumbnail (JPEG or PNG, detected from header) into RGBA8 pixels.
+pub fn decode_thumbnail_as_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let image = Decode::new(bytes)
         .limits(decode_limits())
         .threads(1)
         .run()

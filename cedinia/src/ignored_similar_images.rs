@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::HashSet,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -22,6 +23,23 @@ use crate::{
 const IGNORED_FILE_NAME: &str = "cedinia_ignored_similar_images.json";
 
 static LAST_HASH_CONFIG: Mutex<String> = Mutex::new(String::new());
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+struct UndoIgnoredGroup {
+    group_idx: usize,
+    label: SharedString,
+    items: Vec<SimilarImageItem>,
+    val_ints: Vec<ModelRc<i32>>,
+    stored_paths: HashSet<String>,
+}
+
+thread_local! {
+    static LAST_UNDO: RefCell<Option<UndoIgnoredGroup>> = const { RefCell::new(None) };
+}
+
+pub fn clear_undo_buffer() {
+    LAST_UNDO.with(|u| *u.borrow_mut() = None);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IgnoredImageMember {
@@ -60,7 +78,7 @@ fn get_ignored_file() -> Option<PathBuf> {
     get_config_cache_path().map(|p| p.config_folder.join(IGNORED_FILE_NAME))
 }
 
-pub fn load_store() -> IgnoredSimilarStore {
+fn load_store_unlocked() -> IgnoredSimilarStore {
     let Some(path) = get_ignored_file() else {
         return IgnoredSimilarStore::default();
     };
@@ -82,7 +100,12 @@ pub fn load_store() -> IgnoredSimilarStore {
     }
 }
 
-pub fn save_store(store: &IgnoredSimilarStore) {
+pub fn load_store() -> IgnoredSimilarStore {
+    let _guard = STORE_LOCK.lock();
+    load_store_unlocked()
+}
+
+fn save_store_unlocked(store: &IgnoredSimilarStore) {
     let Some(path) = get_ignored_file() else {
         warn!("Config path unavailable; cannot save ignored similar images");
         return;
@@ -95,7 +118,7 @@ pub fn save_store(store: &IgnoredSimilarStore) {
     }
     match serde_json::to_string_pretty(store) {
         Ok(json) => {
-            let tmp = path.with_extension("json.tmp");
+            let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
             if let Err(e) = std::fs::write(&tmp, &json) {
                 error!("Failed to write temp ignored file {}: {e}", tmp.display());
                 return;
@@ -109,12 +132,18 @@ pub fn save_store(store: &IgnoredSimilarStore) {
     }
 }
 
+pub fn save_store(store: &IgnoredSimilarStore) {
+    let _guard = STORE_LOCK.lock();
+    save_store_unlocked(store);
+}
+
 pub fn ignored_groups_count() -> i32 {
     load_store().groups.len() as i32
 }
 
 pub fn clear_ignored_groups() {
     save_store(&IgnoredSimilarStore::default());
+    clear_undo_buffer();
     info!("Cleared all ignored similar image groups");
 }
 
@@ -185,24 +214,55 @@ fn groups_match_unchanged(
     })
 }
 
+fn member_in_scanned_dirs(member: &IgnoredImageMember, scanned_dirs: &[PathBuf]) -> bool {
+    if scanned_dirs.is_empty() {
+        return true;
+    }
+    let member_path = Path::new(&member.path);
+    scanned_dirs.iter().any(|dir| member_path.starts_with(dir))
+}
+
 /// Filters out previously ignored similar-image groups that have not changed,
-/// and automatically cancels (removes) any ignored group whose files were added,
-/// removed, modified, or whose cached hashes changed.
+/// and automatically cancels (removes) any ignored group whose files (within
+/// `scanned_dirs`) were added, removed, modified, or whose cached hashes changed.
 pub fn filter_and_update_ignored_groups(
     groups: Vec<(Option<ImagesEntry>, Vec<ImagesEntry>)>,
     hash_config: &str,
+    scanned_dirs: &[PathBuf],
 ) -> Vec<(Option<ImagesEntry>, Vec<ImagesEntry>)> {
-    let mut store = load_store();
+    let _guard = STORE_LOCK.lock();
+    let mut store = load_store_unlocked();
     if store.groups.is_empty() {
         return groups;
+    }
+
+    // Include both original and canonicalized scan roots so symlinked Android paths
+    // (e.g. /sdcard vs /storage/emulated/0) match stored member paths reliably.
+    let mut effective_dirs: Vec<PathBuf> = Vec::with_capacity(scanned_dirs.len() * 2);
+    for dir in scanned_dirs {
+        effective_dirs.push(dir.clone());
+        if let Ok(canon) = std::fs::canonicalize(dir)
+            && canon != *dir
+        {
+            effective_dirs.push(canon);
+        }
     }
 
     let mut indices_to_remove: HashSet<usize> = HashSet::new();
     let mut store_dirty = false;
 
-    // 1. Automatically un-ignore any group whose member file was deleted or modified on disk.
+    // 1. Automatically un-ignore any group within the scanned directories whose member file
+    //    was deleted or modified on disk. Groups on unmounted/unscanned volumes are left intact.
     for (idx, record) in store.groups.iter().enumerate() {
-        if record.members.len() < 2 || record.members.iter().any(is_stored_member_changed_on_disk) {
+        if record.members.len() < 2 {
+            indices_to_remove.insert(idx);
+            continue;
+        }
+        let in_scope = record
+            .members
+            .iter()
+            .any(|m| member_in_scanned_dirs(m, &effective_dirs));
+        if in_scope && record.members.iter().any(is_stored_member_changed_on_disk) {
             indices_to_remove.insert(idx);
         }
     }
@@ -260,25 +320,39 @@ pub fn filter_and_update_ignored_groups(
     }
 
     if store_dirty {
-        save_store(&store);
+        save_store_unlocked(&store);
     }
 
     kept_groups
 }
 
 pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) -> usize {
+    let _guard = STORE_LOCK.lock();
     let members = canonicalize_members(members);
     if members.len() < 2 {
-        return load_store().groups.len();
+        return load_store_unlocked().groups.len();
     }
     let new_paths: HashSet<&str> = members.iter().map(|m| m.path.as_str()).collect();
-    let mut store = load_store();
+    let mut store = load_store_unlocked();
     // Replace any older overlapping ignored group to keep the store clean.
     store
         .groups
         .retain(|g| !g.members.iter().any(|m| new_paths.contains(m.path.as_str())));
     store.groups.push(IgnoredSimilarGroup { members, hash_config });
-    save_store(&store);
+    save_store_unlocked(&store);
+    store.groups.len()
+}
+
+pub fn remove_ignored_group_by_paths(paths: &HashSet<String>) -> usize {
+    let _guard = STORE_LOCK.lock();
+    let mut store = load_store_unlocked();
+    let before = store.groups.len();
+    store
+        .groups
+        .retain(|g| !g.members.iter().any(|m| paths.contains(&m.path)));
+    if store.groups.len() != before {
+        save_store_unlocked(&store);
+    }
     store.groups.len()
 }
 
@@ -377,7 +451,114 @@ pub fn remove_group_from_ui(win: &MainWindow, remove_group_idx: usize) {
                 .and_then(|idx| old_flat.row_data(idx))
                 .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
 
-            if item.checked {
+            if item.checked && !item.is_reference {
+                selected_count += 1;
+            } else {
+                item.checked = false;
+            }
+            item.flat_idx = new_flat.len() as i32;
+            new_flat.push(FileEntry {
+                checked: item.checked,
+                is_header: false,
+                is_reference: item.is_reference,
+                val_str: item.val_str.clone(),
+                val_int: old_val_int,
+            });
+            rebuilt_items.push(item);
+        }
+
+        new_groups.push(SimilarGroupCard {
+            label: group.label,
+            items: ModelRc::new(VecModel::from(rebuilt_items)),
+        });
+    }
+
+    win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
+    win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
+    win.global::<AppState>().set_selected_count(selected_count);
+}
+
+fn restore_group_to_ui(win: &MainWindow, undo: UndoIgnoredGroup) {
+    let old_groups = win.get_similar_images_groups();
+    let old_flat = win.get_similar_images_model();
+
+    let insert_at = undo.group_idx.min(old_groups.row_count());
+    let mut new_groups: Vec<SimilarGroupCard> = Vec::with_capacity(old_groups.row_count() + 1);
+    let mut new_flat: Vec<FileEntry> = Vec::new();
+    let mut selected_count: i32 = 0;
+
+    let push_restored =
+        |new_flat: &mut Vec<FileEntry>, new_groups: &mut Vec<SimilarGroupCard>, selected_count: &mut i32| {
+            new_flat.push(FileEntry {
+                checked: false,
+                is_header: true,
+                is_reference: false,
+                val_str: ModelRc::new(VecModel::from(vec![
+                    undo.label.clone(),
+                    SharedString::default(),
+                    SharedString::default(),
+                    SharedString::default(),
+                ])),
+                val_int: ModelRc::new(VecModel::from(Vec::new())),
+            });
+            let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(undo.items.len());
+            for (mut item, val_int) in undo.items.iter().cloned().zip(undo.val_ints.iter().cloned()) {
+                if item.checked && !item.is_reference {
+                    *selected_count += 1;
+                } else {
+                    item.checked = false;
+                }
+                item.flat_idx = new_flat.len() as i32;
+                new_flat.push(FileEntry {
+                    checked: item.checked,
+                    is_header: false,
+                    is_reference: item.is_reference,
+                    val_str: item.val_str.clone(),
+                    val_int,
+                });
+                rebuilt_items.push(item);
+            }
+            new_groups.push(SimilarGroupCard {
+                label: undo.label.clone(),
+                items: ModelRc::new(VecModel::from(rebuilt_items)),
+            });
+        };
+
+    for gi in 0..=old_groups.row_count() {
+        if gi == insert_at {
+            push_restored(&mut new_flat, &mut new_groups, &mut selected_count);
+        }
+        if gi == old_groups.row_count() {
+            break;
+        }
+        let Some(group) = old_groups.row_data(gi) else {
+            continue;
+        };
+
+        new_flat.push(FileEntry {
+            checked: false,
+            is_header: true,
+            is_reference: false,
+            val_str: ModelRc::new(VecModel::from(vec![
+                group.label.clone(),
+                SharedString::default(),
+                SharedString::default(),
+                SharedString::default(),
+            ])),
+            val_int: ModelRc::new(VecModel::from(Vec::new())),
+        });
+
+        let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(group.items.row_count());
+        for ii in 0..group.items.row_count() {
+            let Some(mut item) = group.items.row_data(ii) else {
+                continue;
+            };
+            let old_val_int = usize::try_from(item.flat_idx)
+                .ok()
+                .and_then(|idx| old_flat.row_data(idx))
+                .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
+
+            if item.checked && !item.is_reference {
                 selected_count += 1;
             }
             item.flat_idx = new_flat.len() as i32;
@@ -402,6 +583,77 @@ pub fn remove_group_from_ui(win: &MainWindow, remove_group_idx: usize) {
     win.global::<AppState>().set_selected_count(selected_count);
 }
 
+pub fn group_index_for_flat_header(flat_model: &ModelRc<FileEntry>, header_flat_idx: usize) -> Option<usize> {
+    let entry = flat_model.row_data(header_flat_idx)?;
+    if !entry.is_header {
+        return None;
+    }
+    let mut group_idx = 0usize;
+    for i in 0..header_flat_idx {
+        if flat_model.row_data(i).is_some_and(|e| e.is_header) {
+            group_idx += 1;
+        }
+    }
+    Some(group_idx)
+}
+
+fn ignore_group_at(win: &MainWindow, g_idx: usize) {
+    let groups = win.get_similar_images_groups();
+    let Some(group) = groups.row_data(g_idx) else {
+        return;
+    };
+    let flat_model = win.get_similar_images_model();
+
+    let mut ui_items: Vec<SimilarImageItem> = Vec::with_capacity(group.items.row_count());
+    let mut val_ints: Vec<ModelRc<i32>> = Vec::with_capacity(group.items.row_count());
+    let mut members: Vec<IgnoredImageMember> = Vec::with_capacity(group.items.row_count());
+    let mut stored_paths: HashSet<String> = HashSet::with_capacity(group.items.row_count());
+
+    for ii in 0..group.items.row_count() {
+        let Some(item) = group.items.row_data(ii) else {
+            continue;
+        };
+        let val_int = usize::try_from(item.flat_idx)
+            .ok()
+            .and_then(|idx| flat_model.row_data(idx))
+            .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
+        let member = extract_member_from_ui(&item, &flat_model);
+        stored_paths.insert(member.path.clone());
+        members.push(member);
+        ui_items.push(item);
+        val_ints.push(val_int);
+    }
+
+    let new_count = add_ignored_group(members, get_last_hash_config());
+    LAST_UNDO.with(|u| {
+        *u.borrow_mut() = Some(UndoIgnoredGroup {
+            group_idx: g_idx,
+            label: group.label,
+            items: ui_items,
+            val_ints,
+            stored_paths,
+        });
+    });
+
+    remove_group_from_ui(win, g_idx);
+
+    win.global::<SimilarImagesSettings>()
+        .set_ignored_groups_count(new_count as i32);
+
+    let state = win.global::<AppState>();
+    state.set_ignore_undo_visible(true);
+
+    if state.get_compare_visible() {
+        let remaining = win.get_similar_images_groups().row_count();
+        if remaining == 0 {
+            crate::compare::close_compare(win);
+        } else {
+            let next_idx = g_idx.min(remaining - 1);
+            crate::compare::open_group(win, next_idx);
+        }
+    }
+}
+
 pub fn wire_ignore_similar_group(app: &MainWindow) {
     app.global::<SimilarImagesSettings>()
         .set_ignored_groups_count(ignored_groups_count());
@@ -414,31 +666,35 @@ pub fn wire_ignore_similar_group(app: &MainWindow) {
         let Ok(g_idx) = usize::try_from(group_idx) else {
             return;
         };
-        let groups = win.get_similar_images_groups();
-        let Some(group) = groups.row_data(g_idx) else {
+        ignore_group_at(&win, g_idx);
+    });
+
+    let weak_flat = app.as_weak();
+    app.global::<AppState>().on_ignore_similar_group_by_flat_idx(move |flat_idx| {
+        let Some(win) = weak_flat.upgrade() else {
+            return;
+        };
+        let Ok(idx) = usize::try_from(flat_idx) else {
             return;
         };
         let flat_model = win.get_similar_images_model();
-        let members: Vec<IgnoredImageMember> = (0..group.items.row_count())
-            .filter_map(|ii| group.items.row_data(ii))
-            .map(|item| extract_member_from_ui(&item, &flat_model))
-            .collect();
+        if let Some(g_idx) = group_index_for_flat_header(&flat_model, idx) {
+            ignore_group_at(&win, g_idx);
+        }
+    });
 
-        let new_count = add_ignored_group(members, get_last_hash_config());
-        remove_group_from_ui(&win, g_idx);
-
-        win.global::<SimilarImagesSettings>()
-            .set_ignored_groups_count(new_count as i32);
-
-        let state = win.global::<AppState>();
-        if state.get_compare_visible() {
-            let remaining = win.get_similar_images_groups().row_count();
-            if remaining == 0 {
-                state.set_compare_visible(false);
-            } else {
-                let next_idx = g_idx.min(remaining - 1);
-                crate::compare::open_group(&win, next_idx);
-            }
+    let weak_undo = app.as_weak();
+    app.global::<AppState>().on_undo_ignore_similar_group(move || {
+        let Some(win) = weak_undo.upgrade() else {
+            return;
+        };
+        let undo = LAST_UNDO.with(|u| u.borrow_mut().take());
+        win.global::<AppState>().set_ignore_undo_visible(false);
+        if let Some(undo) = undo {
+            let new_count = remove_ignored_group_by_paths(&undo.stored_paths);
+            restore_group_to_ui(&win, undo);
+            win.global::<SimilarImagesSettings>()
+                .set_ignored_groups_count(new_count as i32);
         }
     });
 
@@ -447,6 +703,7 @@ pub fn wire_ignore_similar_group(app: &MainWindow) {
         clear_ignored_groups();
         if let Some(win) = weak_clear.upgrade() {
             win.global::<SimilarImagesSettings>().set_ignored_groups_count(0);
+            win.global::<AppState>().set_ignore_undo_visible(false);
         }
     });
 }

@@ -297,9 +297,12 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_compare_mode_diff_text(flc!("compare_mode_diff").into());
     t.set_compare_res_mismatch_text(flc!("compare_res_mismatch").into());
     t.set_ignore_label_text(flc!("ignore_label").into());
+    t.set_undo_label_text(flc!("undo_label").into());
+    t.set_ignore_undo_banner_text(flc!("ignore_undo_banner").into());
     t.set_settings_ignored_groups_text(flc!("settings_ignored_groups").into());
     t.set_settings_ignored_groups_desc_text(flc!("settings_ignored_groups_desc").into());
     t.set_settings_clear_ignored_groups_text(flc!("settings_clear_ignored_groups").into());
+    t.set_diag_confirm_clear_ignored_groups_text(flc!("diag_confirm_clear_ignored_groups").into());
     t.set_dir_open_folder_text(flc!("dir_open_folder").into());
 
     use std::fmt::Debug;
@@ -329,6 +332,9 @@ pub(crate) fn translate_items(app: &MainWindow) {
 
     let si = app.global::<SimilarImagesSettings>();
     si.set_similarity_preset_options(make_options(&combo_items.similarity_preset));
+    si.set_hash_alg_options(make_options(&combo_items.hash_alg));
+    si.set_image_filter_options(make_options(&combo_items.image_filter));
+    si.set_geometric_invariance_options(make_options(&combo_items.image_geometric_invariance));
 
     let sm = app.global::<SameMusicSettings>();
     sm.set_check_method_options(make_options(&combo_items.same_music_check_method));

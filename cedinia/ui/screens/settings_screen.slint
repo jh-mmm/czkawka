@@ -29,7 +29,9 @@ export component SettingsScreen {
         Text {
             text: diag_confirm_action == DiagConfirm.Thumbnails
                 ? Translations.diag_confirm_clear_thumbnails_text
-                : Translations.diag_confirm_clear_cache_text;
+                : diag_confirm_action == DiagConfirm.IgnoredGroups
+                    ? Translations.diag_confirm_clear_ignored_groups_text
+                    : Translations.diag_confirm_clear_cache_text;
             color: CediniaColors.text_primary;
             font-size: Fonts.title;
             font-weight: Fonts.semibold;
@@ -56,6 +58,8 @@ export component SettingsScreen {
                 clicked => {
                     if (diag_confirm_action == DiagConfirm.Thumbnails) {
                         AppState.clear_thumbnails_cache();
+                    } else if (diag_confirm_action == DiagConfirm.IgnoredGroups) {
+                        AppState.clear_ignored_similar_groups();
                     } else {
                         AppState.clear_app_cache();
                     }
@@ -381,7 +385,7 @@ export component SettingsScreen {
 
                     ToolGroupHeader { label: Translations.settings_similar_images_header_text; icon: Icons.picture; }
 
-                    SegmentRow {
+                    DropdownRow {
                         label: Translations.settings_similarity_preset_text;
                         description: Translations.settings_similarity_desc_text;
                         options: SimilarImagesSettings.similarity_preset_options;
@@ -397,21 +401,21 @@ export component SettingsScreen {
                     }
                     Divider {}
 
-                    SegmentRow {
+                    DropdownRow {
                         label: Translations.settings_hash_alg_text;
                         options: SimilarImagesSettings.hash_alg_options;
                         selected <=> SimilarImagesSettings.hash_alg_idx;
                     }
                     Divider {}
 
-                    SegmentRow {
+                    DropdownRow {
                         label: Translations.settings_image_filter_text;
                         options: SimilarImagesSettings.image_filter_options;
                         selected <=> SimilarImagesSettings.image_filter_idx;
                     }
                     Divider {}
 
-                    SegmentRow {
+                    DropdownRow {
                         label: Translations.settings_geometric_invariance_text;
                         options: SimilarImagesSettings.geometric_invariance_options;
                         selected <=> SimilarImagesSettings.geometric_invariance_idx;
@@ -469,7 +473,7 @@ export component SettingsScreen {
                                 enabled: SimilarImagesSettings.ignored_groups_count > 0;
                                 bg: CediniaColors.bg_surface;
                                 fg: CediniaColors.text_primary;
-                                clicked => { AppState.clear_ignored_similar_groups(); }
+                                clicked => { root.diag_confirm_action = DiagConfirm.IgnoredGroups; }
                             }
                         }
                     }

@@ -111,7 +111,7 @@ settings_similar_images_header = 相似图像
 settings_similarity_preset = 相似度阈值
 settings_similarity_desc = 非常高 = 仅几乎完全相同
 settings_hash_size = 哈希大小
-settings_hash_size_desc = 哈希尺寸越大，误报越少，但找到的结果也越少
+settings_hash_size_desc = pHash 推荐使用 8（对压缩与缩放更宽容）；尺寸越大越严格且越慢
 settings_hash_alg = 哈希算法
 settings_image_filter = 缩放算法
 settings_geometric_invariance = 几何不变性
@@ -278,6 +278,9 @@ option_max_size_unlimited = 无限制
 option_audio_preset_identical = 相同
 option_audio_preset_clip = 长视频中的片段
 option_audio_preset_similar = 相似
+option_geom_off = 关闭
+option_geom_mirror_flip = 镜像 + 翻转
+option_geom_mirror_flip_rotate90 = 镜像 + 翻转 + 旋转 90°
 # Volume labels (shown in the directories screen)
 volume_internal_storage = 内部存储
 volume_sd_card = 存储卡 (SD 卡)
@@ -318,9 +321,12 @@ compare_mode_overlay = 叠加层
 compare_mode_diff = 差异
 compare_res_mismatch = 分辨率不同 - 差异可能不准确
 ignore_label = 忽略
+undo_label = 撤销
+ignore_undo_banner = 已忽略该相似图片组
 settings_ignored_groups = 已忽略的相似图片组
 settings_ignored_groups_desc = 当图片内容、数量或哈希出现变动时会自动取消忽略
 settings_clear_ignored_groups = 清除
+diag_confirm_clear_ignored_groups = 清除所有已忽略的相似图片组？
 
 # Disk usage & File search
 tool_disk_usage = 磁盘占用
