@@ -192,6 +192,20 @@ fn is_stored_member_changed_on_disk(member: &IgnoredImageMember) -> bool {
     }
 }
 
+fn hash_configs_compatible(stored_cfg: &str, scan_cfg: &str) -> bool {
+    stored_cfg.is_empty() || scan_cfg.is_empty() || stored_cfg == scan_cfg
+}
+
+fn member_changed_from_stored(stored: &IgnoredImageMember, scanned: &IgnoredImageMember, same_hash_config: bool) -> bool {
+    if stored.size != scanned.size || stored.modified_date != scanned.modified_date {
+        return true;
+    }
+    same_hash_config
+        && stored.hash_signature != 0
+        && scanned.hash_signature != 0
+        && stored.hash_signature != scanned.hash_signature
+}
+
 fn groups_match_unchanged(
     stored: &IgnoredSimilarGroup,
     scan_members: &[IgnoredImageMember],
@@ -200,17 +214,41 @@ fn groups_match_unchanged(
     if stored.members.len() != scan_members.len() {
         return false;
     }
-    let same_hash_config =
-        stored.hash_config.is_empty() || scan_hash_config.is_empty() || stored.hash_config == scan_hash_config;
+    let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
 
     stored.members.iter().zip(scan_members.iter()).all(|(s, c)| {
-        if s.path != c.path || s.size != c.size || s.modified_date != c.modified_date {
-            return false;
+        s.path == c.path && !member_changed_from_stored(s, c, same_hash_config)
+    })
+}
+
+fn overlapping_member_changed(
+    stored: &IgnoredSimilarGroup,
+    scan_members: &[IgnoredImageMember],
+    scan_hash_config: &str,
+) -> bool {
+    let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
+    for s in &stored.members {
+        if let Some(c) = scan_members.iter().find(|c| c.path == s.path)
+            && member_changed_from_stored(s, c, same_hash_config)
+        {
+            return true;
         }
-        if same_hash_config && s.hash_signature != 0 && c.hash_signature != 0 && s.hash_signature != c.hash_signature {
-            return false;
-        }
-        true
+    }
+    false
+}
+
+fn scan_is_unchanged_subset_of_stored(
+    stored: &IgnoredSimilarGroup,
+    scan_members: &[IgnoredImageMember],
+    scan_hash_config: &str,
+) -> bool {
+    let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
+    scan_members.iter().all(|c| {
+        stored
+            .members
+            .iter()
+            .find(|s| s.path == c.path)
+            .is_some_and(|s| !member_changed_from_stored(s, c, same_hash_config))
     })
 }
 
@@ -251,18 +289,19 @@ pub fn filter_and_update_ignored_groups(
     let mut indices_to_remove: HashSet<usize> = HashSet::new();
     let mut store_dirty = false;
 
-    // 1. Automatically un-ignore any group within the scanned directories whose member file
-    //    was deleted or modified on disk. Groups on unmounted/unscanned volumes are left intact.
+    // 1. Automatically un-ignore any group whose in-scope member file was deleted or modified
+    //    on disk. Members on unmounted/unscanned volumes (e.g. removed SD card) are not treated
+    //    as missing so cross-volume ignore records are preserved.
     for (idx, record) in store.groups.iter().enumerate() {
         if record.members.len() < 2 {
             indices_to_remove.insert(idx);
             continue;
         }
-        let in_scope = record
+        let any_in_scope_changed = record
             .members
             .iter()
-            .any(|m| member_in_scanned_dirs(m, &effective_dirs));
-        if in_scope && record.members.iter().any(is_stored_member_changed_on_disk) {
+            .any(|m| member_in_scanned_dirs(m, &effective_dirs) && is_stored_member_changed_on_disk(m));
+        if any_in_scope_changed {
             indices_to_remove.insert(idx);
         }
     }
@@ -275,6 +314,7 @@ pub fn filter_and_update_ignored_groups(
         let scan_paths: HashSet<&str> = scan_members.iter().map(|m| m.path.as_str()).collect();
 
         let mut matched_idx: Option<usize> = None;
+        let mut hidden_by_superset = false;
         for (idx, record) in store.groups.iter().enumerate() {
             if indices_to_remove.contains(&idx) {
                 continue;
@@ -285,10 +325,16 @@ pub fn filter_and_update_ignored_groups(
             }
             if groups_match_unchanged(record, &scan_members, hash_config) {
                 matched_idx = Some(idx);
-            } else {
-                // Group membership or file hash changed -> cancel ignore so it reappears!
+            } else if overlapping_member_changed(record, &scan_members, hash_config) {
+                // An actual file's metadata or hash changed -> cancel ignore so it reappears.
                 indices_to_remove.insert(idx);
+            } else if scan_is_unchanged_subset_of_stored(record, &scan_members, hash_config) {
+                // Sub-group of an unchanged ignored group (e.g. tighter tolerance or subfolder scan):
+                // keep it hidden without erasing the full stored ignore record.
+                hidden_by_superset = true;
             }
+            // Otherwise (e.g. tolerance loosened so [A, B] expanded to [A, B, C] while A and B are
+            // unchanged): keep the stored ignore record intact and let the new group appear for review.
         }
 
         if let Some(idx) = matched_idx {
@@ -300,7 +346,7 @@ pub fn filter_and_update_ignored_groups(
                 record.hash_config = hash_config.to_string();
                 store_dirty = true;
             }
-        } else {
+        } else if !hidden_by_superset {
             kept_groups.push((ref_img, dup_imgs));
         }
     }

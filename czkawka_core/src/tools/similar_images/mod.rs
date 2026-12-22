@@ -8,12 +8,11 @@ pub use core::return_similarity_from_similarity_preset;
 mod tests;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-#[cfg(test)]
 use hamming_bitwise_fast::hamming_bitwise_fast;
 use image_hasher::{FilterType, HashAlg};
 use indexmap::IndexMap;
@@ -164,6 +163,12 @@ pub struct SimilarImages {
     similar_referenced_vectors: Vec<(ImagesEntry, Vec<ImagesEntry>)>,
     // Hashmap with image hashes and Vector with names of files
     image_hashes: IndexMap<ImHash, Vec<ImagesEntry>>,
+    // Original-orientation hashes recorded when geometric invariance is enabled so the
+    // search index only indexes primary orientations (reducing index size by 4x-8x).
+    primary_hashes: HashSet<ImHash>,
+    // Hashes retained only for surviving similar-image groups (primary hash at index 0)
+    // so overlap merging and UI anchor-based difference recomputation can stay exact.
+    group_hashes: HashMap<PathBuf, Vec<ImHash>>,
     images_to_check: BTreeMap<String, ImagesEntry>,
     params: SimilarImagesParameters,
 }
@@ -196,4 +201,35 @@ impl SimilarImages {
     pub const fn get_information(&self) -> Info {
         self.information
     }
+
+    /// Recomputes each entry's `difference` relative to `anchor` using the exact minimum
+    /// Hamming distance across retained hashes (accounting for geometric invariance when enabled).
+    pub fn recompute_difference_from_anchor(&self, anchor: &ImagesEntry, others: &mut [ImagesEntry]) {
+        let Some(anchor_hashes) = self.group_hashes.get(&anchor.path) else {
+            return;
+        };
+        for other in others {
+            if other.path == anchor.path {
+                other.difference = 0;
+                continue;
+            }
+            if let Some(other_hashes) = self.group_hashes.get(&other.path) {
+                other.difference = min_symmetric_hash_distance(anchor_hashes, other_hashes);
+            }
+        }
+    }
+}
+
+pub(crate) fn min_symmetric_hash_distance(a_hashes: &[ImHash], b_hashes: &[ImHash]) -> u32 {
+    let (Some(a_primary), Some(b_primary)) = (a_hashes.first(), b_hashes.first()) else {
+        return u32::MAX;
+    };
+    let mut best = hamming_bitwise_fast(a_primary, b_primary);
+    for bh in b_hashes.iter().skip(1) {
+        best = best.min(hamming_bitwise_fast(a_primary, bh));
+    }
+    for ah in a_hashes.iter().skip(1) {
+        best = best.min(hamming_bitwise_fast(ah, b_primary));
+    }
+    best
 }

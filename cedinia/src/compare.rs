@@ -121,22 +121,137 @@ fn load_raw_image(path: &str, max_w: u32, max_h: u32) -> Option<RawPixels> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum D4Transform {
+    Identity,
+    FlipH,
+    FlipV,
+    Rot180,
+    Rot90,
+    Rot270,
+    FlipHRot90,
+    FlipHRot270,
+}
+
+const ALL_D4_TRANSFORMS: [D4Transform; 8] = [
+    D4Transform::Identity,
+    D4Transform::FlipH,
+    D4Transform::FlipV,
+    D4Transform::Rot180,
+    D4Transform::Rot90,
+    D4Transform::Rot270,
+    D4Transform::FlipHRot90,
+    D4Transform::FlipHRot270,
+];
+
+fn apply_d4(img: &Image, transform: D4Transform) -> Image {
+    match transform {
+        D4Transform::Identity => img.clone(),
+        D4Transform::FlipH => img.flip_horizontal(),
+        D4Transform::FlipV => img.flip_vertical(),
+        D4Transform::Rot180 => img.rotate180(),
+        D4Transform::Rot90 => img.rotate90(),
+        D4Transform::Rot270 => img.rotate270(),
+        D4Transform::FlipHRot90 => img.flip_horizontal().rotate90(),
+        D4Transform::FlipHRot270 => img.flip_horizontal().rotate270(),
+    }
+}
+
+fn mean_abs_rgb_diff(a: &[u8], b: &[u8]) -> f32 {
+    let ap = a.as_chunks::<4>().0;
+    let bp = b.as_chunks::<4>().0;
+    let count = ap.len().min(bp.len());
+    if count == 0 {
+        return f32::MAX;
+    }
+    let mut sum = 0u64;
+    for (lp, rp) in ap.iter().zip(bp.iter()) {
+        sum += u64::from(lp[0].abs_diff(rp[0]))
+            + u64::from(lp[1].abs_diff(rp[1]))
+            + u64::from(lp[2].abs_diff(rp[2]));
+    }
+    sum as f32 / (count as f32 * 3.0)
+}
+
+fn find_best_alignment(left_img: &Image, right_img: &Image) -> D4Transform {
+    let (lw, lh) = (left_img.width(), left_img.height());
+    let (pw, ph) = if lw >= lh {
+        (32u32, ((u64::from(lh) * 32) / u64::from(lw.max(1))).max(1) as u32)
+    } else {
+        (((u64::from(lw) * 32) / u64::from(lh.max(1))).max(1) as u32, 32u32)
+    };
+    let Ok(left_small) = left_img.resize(pw, ph, ResizeFilter::Lanczos3) else {
+        return D4Transform::Identity;
+    };
+    let left_rgba = left_small.into_rgba8();
+
+    let (rw, rh) = (right_img.width(), right_img.height());
+    let (rpw, rph) = if rw >= rh {
+        (32u32, ((u64::from(rh) * 32) / u64::from(rw.max(1))).max(1) as u32)
+    } else {
+        (((u64::from(rw) * 32) / u64::from(rh.max(1))).max(1) as u32, 32u32)
+    };
+    let Ok(right_small) = right_img.resize(rpw, rph, ResizeFilter::Lanczos3) else {
+        return D4Transform::Identity;
+    };
+
+    let mut identity_mad = f32::MAX;
+    let mut best_transform = D4Transform::Identity;
+    let mut best_mad = f32::MAX;
+
+    for transform in ALL_D4_TRANSFORMS {
+        let candidate = apply_d4(&right_small, transform);
+        let cand_rgba = if (candidate.width(), candidate.height()) == (pw, ph) {
+            candidate.into_rgba8()
+        } else if let Ok(resized) = candidate.resize(pw, ph, ResizeFilter::Lanczos3) {
+            resized.into_rgba8()
+        } else {
+            continue;
+        };
+        let mad = mean_abs_rgb_diff(&left_rgba, &cand_rgba);
+        if transform == D4Transform::Identity {
+            identity_mad = mad;
+        }
+        if mad < best_mad {
+            best_mad = mad;
+            best_transform = transform;
+        }
+    }
+
+    // Only apply a non-identity transform when it clearly improves pixel alignment,
+    // avoiding accidental flips on nearly symmetric or uniform images.
+    if best_transform != D4Transform::Identity && best_mad < identity_mad * 0.85 && identity_mad - best_mad > 2.0 {
+        best_transform
+    } else {
+        D4Transform::Identity
+    }
+}
+
 fn compute_diff_image(left_path: &str, right_path: &str) -> Option<RawPixels> {
     let left = load_raw_image(left_path, 1200, 900)?;
     let right = load_raw_image(right_path, 1200, 900)?;
 
     let (w, h) = (left.width, left.height);
 
-    let right_data: Vec<u8> = if (right.width, right.height) == (w, h) {
-        right.data
+    let left_img = Image::from_u8(w, h, ColorType::Rgba, left.data).ok()?;
+    let right_img = Image::from_u8(right.width, right.height, ColorType::Rgba, right.data).ok()?;
+    let best_transform = find_best_alignment(&left_img, &right_img);
+    let left_data = left_img.into_rgba8();
+
+    let aligned_right = if best_transform == D4Transform::Identity {
+        right_img
     } else {
-        let right_image = Image::from_u8(right.width, right.height, ColorType::Rgba, right.data).ok()?;
-        right_image.resize(w, h, ResizeFilter::Lanczos3).ok()?.into_rgba8()
+        apply_d4(&right_img, best_transform)
+    };
+
+    let right_data: Vec<u8> = if (aligned_right.width(), aligned_right.height()) == (w, h) {
+        aligned_right.into_rgba8()
+    } else {
+        aligned_right.resize(w, h, ResizeFilter::Lanczos3).ok()?.into_rgba8()
     };
 
     let mut out: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
-    for (lp, rp) in left
-        .data
+    for (lp, rp) in left_data
         .as_chunks::<4>()
         .0
         .iter()
@@ -238,21 +353,21 @@ fn wire_compare_close(app: &MainWindow) {
 fn wire_compare_set_left(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_set_left(move |compare_idx| {
-        let app = weak.upgrade().expect("wire_compare_set_left: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
-        let idx = compare_idx as usize;
+        let Ok(idx) = usize::try_from(compare_idx) else {
+            return;
+        };
         if compare_idx == state.get_compare_right_idx() {
             return;
         }
         let images = state.get_compare_images();
-        if idx >= images.row_count() {
+        let Some(row) = images.row_data(idx) else {
             return;
-        }
-        let path = images
-            .row_data(idx)
-            .unwrap_or_else(|| panic!("wire_compare_set_left: invalid compare_idx {compare_idx}"))
-            .path
-            .to_string();
+        };
+        let path = row.path.to_string();
         state.set_compare_left_idx(compare_idx);
         state.set_compare_diff_image(slint::Image::default());
 
@@ -277,21 +392,21 @@ fn wire_compare_set_left(app: &MainWindow) {
 fn wire_compare_set_right(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_set_right(move |compare_idx| {
-        let app = weak.upgrade().expect("wire_compare_set_right: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
-        let idx = compare_idx as usize;
+        let Ok(idx) = usize::try_from(compare_idx) else {
+            return;
+        };
         if compare_idx == state.get_compare_left_idx() {
             return;
         }
         let images = state.get_compare_images();
-        if idx >= images.row_count() {
+        let Some(row) = images.row_data(idx) else {
             return;
-        }
-        let path = images
-            .row_data(idx)
-            .unwrap_or_else(|| panic!("wire_compare_set_right: invalid compare_idx {idx}"))
-            .path
-            .to_string();
+        };
+        let path = row.path.to_string();
         state.set_compare_right_idx(compare_idx);
         state.set_compare_diff_image(slint::Image::default());
 
@@ -316,50 +431,52 @@ fn wire_compare_set_right(app: &MainWindow) {
 fn wire_compare_toggle_checkbox(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_toggle_checkbox(move |compare_idx| {
-        let app = weak.upgrade().expect("wire_compare_toggle_checkbox: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
-        let cidx = compare_idx as usize;
+        let Ok(cidx) = usize::try_from(compare_idx) else {
+            return;
+        };
         let images_model = state.get_compare_images();
 
-        if cidx >= images_model.row_count() {
+        let Some(item) = images_model.row_data(cidx) else {
             return;
-        }
-
-        let item = images_model
-            .row_data(cidx)
-            .unwrap_or_else(|| panic!("wire_compare_toggle_checkbox: invalid compare_idx {cidx}"));
+        };
         if item.is_reference {
             return;
         }
         let new_checked = !item.checked;
-        let flat_idx = item.flat_idx as usize;
-        let group_idx = item.group_idx as usize;
-        let item_idx = item.item_idx as usize;
+        let Ok(flat_idx) = usize::try_from(item.flat_idx) else {
+            return;
+        };
+        let Ok(group_idx) = usize::try_from(item.group_idx) else {
+            return;
+        };
+        let Ok(item_idx) = usize::try_from(item.item_idx) else {
+            return;
+        };
 
         // checked state lives in three separate models (flat, gallery groups, compare) - update all.
+        // Guard against races where the underlying models were rebuilt by ignore/delete/rescan.
         let flat_model = app.get_similar_images_model();
-        let mut row = flat_model.row_data(flat_idx).unwrap_or_else(|| {
-            panic!(
-                "wire_compare_toggle_checkbox: flat_idx {flat_idx} out of bounds (row_count={})",
-                flat_model.row_count()
-            )
-        });
+        let Some(mut row) = flat_model.row_data(flat_idx) else {
+            return;
+        };
         if row.is_header || row.is_reference {
             return;
         }
+        let groups = app.get_similar_images_groups();
+        let Some(group) = groups.row_data(group_idx) else {
+            return;
+        };
+        let Some(mut gi) = group.items.row_data(item_idx) else {
+            return;
+        };
+
         row.checked = new_checked;
         flat_model.set_row_data(flat_idx, row);
 
-        let groups = app.get_similar_images_groups();
-        let group = groups.row_data(group_idx).unwrap_or_else(|| {
-            panic!(
-                "wire_compare_toggle_checkbox: group_idx {group_idx} out of bounds (row_count={})",
-                groups.row_count()
-            )
-        });
-        let mut gi = group.items.row_data(item_idx).unwrap_or_else(|| {
-            panic!("wire_compare_toggle_checkbox: item_idx {item_idx} out of bounds in group {group_idx}")
-        });
         gi.checked = new_checked;
         group.items.set_row_data(item_idx, gi);
 
@@ -374,10 +491,14 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
 fn wire_compare_next_group(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_next_group(move || {
-        let app = weak.upgrade().expect("wire_compare_next_group: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
         let groups = app.get_similar_images_groups();
-        let current = state.get_compare_current_group_idx() as usize;
+        let Ok(current) = usize::try_from(state.get_compare_current_group_idx()) else {
+            return;
+        };
         let next = current + 1;
         if next < groups.row_count() {
             open_group(&app, next);
@@ -388,9 +509,13 @@ fn wire_compare_next_group(app: &MainWindow) {
 fn wire_compare_prev_group(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_prev_group(move || {
-        let app = weak.upgrade().expect("wire_compare_prev_group: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
-        let current = state.get_compare_current_group_idx() as usize;
+        let Ok(current) = usize::try_from(state.get_compare_current_group_idx()) else {
+            return;
+        };
         if current > 0 {
             open_group(&app, current - 1);
         }
@@ -400,7 +525,9 @@ fn wire_compare_prev_group(app: &MainWindow) {
 fn wire_compare_swap(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_swap(move || {
-        let app = weak.upgrade().expect("wire_compare_swap: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         // Invalidate any in-flight async loads so stale images cannot overwrite the swapped sides.
         let _ = next_set_left_gen();
         let _ = next_set_right_gen();
@@ -421,7 +548,9 @@ fn wire_compare_swap(app: &MainWindow) {
 fn wire_compare_cancel_load(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_cancel_load(move || {
-        let app = weak.upgrade().expect("wire_compare_cancel_load: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         app.global::<AppState>().set_compare_cancelling(true);
         request_cancel();
     });
@@ -430,10 +559,16 @@ fn wire_compare_cancel_load(app: &MainWindow) {
 fn wire_compare_compute_diff(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_compute_diff(move || {
-        let app = weak.upgrade().expect("wire_compare_compute_diff: upgrade failed");
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
         let state = app.global::<AppState>();
-        let li = state.get_compare_left_idx() as usize;
-        let ri = state.get_compare_right_idx() as usize;
+        let Ok(li) = usize::try_from(state.get_compare_left_idx()) else {
+            return;
+        };
+        let Ok(ri) = usize::try_from(state.get_compare_right_idx()) else {
+            return;
+        };
         let images = state.get_compare_images();
 
         let left_path = images.row_data(li).map_or_default(|d| d.path.to_string());
@@ -466,12 +601,9 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     let groups = app.get_similar_images_groups();
     let state = app.global::<AppState>();
 
-    if group_idx >= groups.row_count() {
+    let Some(group) = groups.row_data(group_idx) else {
         return;
-    }
-    let group = groups
-        .row_data(group_idx)
-        .unwrap_or_else(|| panic!("open_group: invalid group_idx {group_idx}"));
+    };
     if group.items.row_count() == 0 {
         return;
     }
@@ -480,25 +612,18 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     let mut compare_data: Vec<CompareImageData> = Vec::with_capacity(group.items.row_count());
 
     for i in 0..group.items.row_count() {
-        let item = group
-            .items
-            .row_data(i)
-            .unwrap_or_else(|| panic!("open_group: invalid item_idx {i} in group {group_idx}"));
+        let Some(item) = group.items.row_data(i) else {
+            continue;
+        };
 
         // Use the live checked state from the flat model (may have changed since
         // the gallery group was last built).
-        let live_checked = flat_model
-            .row_data(item.flat_idx as usize)
+        let live_checked = usize::try_from(item.flat_idx)
+            .ok()
+            .and_then(|fi| flat_model.row_data(fi))
             .map_or(item.checked, |r| r.checked);
 
-        let get_str = |idx: usize| -> SharedString {
-            item.val_str.row_data(idx).unwrap_or_else(|| {
-                panic!(
-                    "open_group: val_str[{idx}] missing, full val_str={:?}",
-                    item.val_str.iter().collect::<Vec<_>>()
-                )
-            })
-        };
+        let get_str = |idx: usize| -> SharedString { item.val_str.row_data(idx).unwrap_or_default() };
 
         compare_data.push(CompareImageData {
             path: item.full_path.clone(),
@@ -599,12 +724,9 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
 }
 
 fn update_compare_checked(images_model: &ModelRc<CompareImageData>, compare_idx: usize, new_checked: bool) {
-    let mut item = images_model.row_data(compare_idx).unwrap_or_else(|| {
-        panic!(
-            "update_compare_checked: compare_idx={compare_idx} out of bounds (row_count={})",
-            images_model.row_count()
-        )
-    });
+    let Some(mut item) = images_model.row_data(compare_idx) else {
+        return;
+    };
     item.checked = new_checked;
     images_model.set_row_data(compare_idx, item);
 }

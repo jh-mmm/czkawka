@@ -302,8 +302,10 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
 
     groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config, &dirs);
 
-    // Sort items inside each group so the highest-resolution / largest image is shown first.
-    for (_ref_img, dup_imgs) in &mut groups {
+    // Sort items inside each group so the highest-resolution / largest image is shown first,
+    // then recompute each item's displayed distance relative to the group anchor (reference
+    // image if present, otherwise the highest-resolution image at index 0).
+    for (ref_img, dup_imgs) in &mut groups {
         dup_imgs.sort_by(|a, b| {
             let res_a = u64::from(a.width) * u64::from(a.height);
             let res_b = u64::from(b.width) * u64::from(b.height);
@@ -313,6 +315,13 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
                 .then_with(|| a.difference.cmp(&b.difference))
                 .then_with(|| a.path.cmp(&b.path))
         });
+        if let Some(anchor) = ref_img.as_mut() {
+            anchor.difference = 0;
+            tool.recompute_difference_from_anchor(anchor, dup_imgs);
+        } else if let Some((anchor, rest)) = dup_imgs.split_first_mut() {
+            anchor.difference = 0;
+            tool.recompute_difference_from_anchor(anchor, rest);
+        }
     }
 
     groups.sort_by_key(|(ref_img, imgs)| {

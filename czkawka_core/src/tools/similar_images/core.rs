@@ -1,6 +1,7 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     mem,
+    path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -32,6 +33,7 @@ use crate::{
 
 const NO_PARENT: u32 = u32::MAX;
 const NOT_IN_PARENTS: u32 = u32::MAX;
+const MAX_GLOBAL_EDGES: usize = 500_000;
 
 impl SimilarImages {
     pub fn new(params: SimilarImagesParameters) -> Self {
@@ -43,6 +45,8 @@ impl SimilarImages {
             params,
             images_to_check: Default::default(),
             image_hashes: Default::default(),
+            primary_hashes: Default::default(),
+            group_hashes: Default::default(),
         }
     }
 
@@ -234,9 +238,10 @@ impl SimilarImages {
         mut file_entry: ImagesEntry,
         hasher: &image_hasher::Hasher,
     ) -> Result<ImagesEntry, String> {
-        // Decode downsampled to a working resolution large enough for accurate perceptual hashing
-        // (preserving original_width/original_height) to avoid multi-hundred-MB full-res decodes on mobile.
-        let max_dim = (u32::from(self.params.hash_size) * 8).max(512);
+        // Decode directly to the working resolution used for hashing/geometric transforms
+        // (preserving original_width/original_height) to avoid redundant intermediate Lanczos3
+        // resamples and multi-hundred-MB full-res decodes on mobile.
+        let max_dim = (u32::from(self.params.hash_size) * 4).max(256);
         let path_str = file_entry.path.to_string_lossy();
         let loaded = load_image_from_path(
             &path_str,
@@ -277,9 +282,16 @@ impl SimilarImages {
             ..file_entry
         };
 
+        let record_primary = self.params.geometric_invariance != GeometricInvariance::Off;
+        let mut recorded_primary = false;
+
         for hash in hashes {
             if !Self::is_hash_valid(&hash) {
                 continue;
+            }
+            if record_primary && !recorded_primary {
+                self.primary_hashes.insert(hash.clone());
+                recorded_primary = true;
             }
             let vec_entry = self.image_hashes.entry(hash).or_default();
             if vec_entry.iter().any(|entry| entry.path == entry_for_map.path) {
@@ -290,14 +302,22 @@ impl SimilarImages {
     }
 
     fn compute_hashes_for_image(&self, image: &imagia::Image, hasher: &image_hasher::Hasher) -> Vec<ImHash> {
-        let mut hashes: BTreeSet<ImHash> = BTreeSet::new();
+        // Keep the original-orientation hash at index 0 while deduplicating transformed hashes
+        // (at most 8 entries, so linear scan is faster and smaller than a BTreeSet).
+        let mut hashes: Vec<ImHash> = Vec::with_capacity(match self.get_params().geometric_invariance {
+            GeometricInvariance::Off => 1,
+            GeometricInvariance::MirrorFlip => 4,
+            GeometricInvariance::MirrorFlipRotate90 => 8,
+        });
         let mut push_hash = |img: &imagia::Image| {
-            let hash = hasher.hash_image(img);
-            hashes.insert(hash.as_bytes().to_vec());
+            let bytes = hasher.hash_image(img).as_bytes().to_vec();
+            if !hashes.contains(&bytes) {
+                hashes.push(bytes);
+            }
         };
 
         // When geometric invariance is enabled, shrink oversized fallback images once before
-        // performing 3-7 flip/rotate copies.
+        // performing 3-7 flip/rotate copies. (Normal `thumbnail_file` loads are already <= work_dim.)
         let work_dim = (u32::from(self.params.hash_size) * 4).max(256);
         let resized_storage;
         let working_image = if self.params.geometric_invariance != GeometricInvariance::Off
@@ -338,16 +358,38 @@ impl SimilarImages {
             }
         }
 
-        hashes.into_iter().collect()
+        hashes
     }
 
     fn is_hash_valid(hash: &ImHash) -> bool {
         !(hash.is_empty() || hash.iter().all(|e| *e == 0) || hash.iter().all(|e| *e == 255))
     }
 
+    /// Detects near-uniform / low-entropy hashes (e.g. popcount <= 2 or >= 62 for 64-bit hashes)
+    /// that frequently cause false-positive clusters on dark photos or solid screenshots at
+    /// Medium and looser tolerances.
+    fn is_hash_low_entropy_for_tolerance(hash: &ImHash, tolerance: u32) -> bool {
+        let total_bits = hash.len().saturating_mul(8);
+        if total_bits < 64 {
+            return false;
+        }
+        let min_tol = (total_bits / 16) as u32; // 4 for 64-bit (Medium preset)
+        if tolerance < min_tol {
+            return false;
+        }
+        let ones: usize = hash.iter().map(|b| b.count_ones() as usize).sum();
+        let edge = total_bits / 32; // 2 for 64-bit
+        ones <= edge || ones >= total_bits.saturating_sub(edge)
+    }
+
     // Split hash IDs into base query IDs, indexed target IDs, and multi-image parent flags.
     #[fun_time(message = "split_hashes", level = "debug")]
-    fn split_hashes_by_id(&self, entries_by_id: &[Vec<ImagesEntry>]) -> (Vec<u32>, Vec<u32>, Vec<bool>) {
+    fn split_hashes_by_id(
+        &self,
+        hashes_by_id: &[ImHash],
+        entries_by_id: &[Vec<ImagesEntry>],
+        tolerance: u32,
+    ) -> (Vec<u32>, Vec<u32>, Vec<bool>) {
         let n = entries_by_id.len();
         assert!(
             n < u32::MAX as usize,
@@ -356,10 +398,15 @@ impl SimilarImages {
         let mut is_multi_image = vec![false; n];
         let mut base_ids = Vec::new();
         let mut indexed_ids = Vec::new();
+        let filter_by_primary = !self.primary_hashes.is_empty();
 
         if self.common_data.use_reference_folders {
             for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
                 let id = idx as u32;
+                let hash = &hashes_by_id[idx];
+                let skip_fuzzy = tolerance > 0 && Self::is_hash_low_entropy_for_tolerance(hash, tolerance);
+                let is_primary = !filter_by_primary || self.primary_hashes.contains(hash);
+
                 let mut has_ref = false;
                 let mut has_normal = false;
                 for file_entry in vec_file_entry {
@@ -371,7 +418,9 @@ impl SimilarImages {
                 }
                 let mut is_ref_multi = false;
                 if has_ref {
-                    base_ids.push(id);
+                    if !skip_fuzzy {
+                        base_ids.push(id);
+                    }
                     // Only hashes containing a reference image (and at least one duplicate)
                     // should be pinned as multi-image parents; purely non-reference multi-image
                     // hashes must remain searchable by reference hashes in the search index.
@@ -382,7 +431,7 @@ impl SimilarImages {
                         }
                     }
                 }
-                if has_normal && !is_ref_multi {
+                if has_normal && !is_ref_multi && is_primary && !skip_fuzzy {
                     indexed_ids.push(id);
                 }
             }
@@ -391,13 +440,22 @@ impl SimilarImages {
             indexed_ids.reserve(n);
             for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
                 let id = idx as u32;
-                base_ids.push(id);
-                if vec_file_entry.len() >= 2 {
-                    if let Some(flag) = is_multi_image.get_mut(idx) {
-                        *flag = true;
+                let hash = &hashes_by_id[idx];
+                let skip_fuzzy = tolerance > 0 && Self::is_hash_low_entropy_for_tolerance(hash, tolerance);
+                let is_primary = !filter_by_primary || self.primary_hashes.contains(hash);
+
+                if vec_file_entry.len() >= 2
+                    && let Some(flag) = is_multi_image.get_mut(idx)
+                {
+                    *flag = true;
+                }
+                if !skip_fuzzy {
+                    base_ids.push(id);
+                    // Keep multi-image hashes in the index too so two multi-image groups within
+                    // tolerance can discover and merge with each other.
+                    if is_primary {
+                        indexed_ids.push(id);
                     }
-                } else {
-                    indexed_ids.push(id);
                 }
             }
         }
@@ -406,13 +464,17 @@ impl SimilarImages {
 
     #[fun_time(message = "collect_hash_compare_result", level = "debug")]
     fn collect_hash_compare_result_by_id(
+        hashes_by_id: &[ImHash],
         parent_children_count: &[u32],
         is_multi_image: &[bool],
         child_of: &[(u32, u32)],
+        multi_merge_edges: &mut [(u32, u32, u32)],
         entries_by_id: &mut [Vec<ImagesEntry>],
         collected_similar_images: &mut Vec<Vec<ImagesEntry>>,
+        tolerance: u32,
     ) {
         let mut parent_to_group_idx: Vec<usize> = vec![usize::MAX; entries_by_id.len()];
+        let mut group_hash_ids: Vec<u32> = Vec::new();
 
         for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
             // If hash has similar children OR multiple images share this exact hash
@@ -421,6 +483,7 @@ impl SimilarImages {
             {
                 let group_idx = collected_similar_images.len();
                 collected_similar_images.push(mem::take(entries));
+                group_hash_ids.push(id as u32);
                 if let Some(slot) = parent_to_group_idx.get_mut(id) {
                     *slot = group_idx;
                 }
@@ -446,11 +509,68 @@ impl SimilarImages {
                 group.append(&mut child_entries);
             }
         }
+
+        // Merge multi-image groups whose hashes are within tolerance of each other.
+        if !multi_merge_edges.is_empty() && !collected_similar_images.is_empty() {
+            multi_merge_edges.sort_unstable();
+            let mut dsu = DisjointSet::new(collected_similar_images.len());
+            let root_hash_id = group_hash_ids;
+            let mut merge_sim: Vec<u32> = vec![0; collected_similar_images.len()];
+
+            for &(sim, a, b) in multi_merge_edges.iter() {
+                let ga = parent_to_group_idx.get(a as usize).copied().unwrap_or(usize::MAX);
+                let gb = parent_to_group_idx.get(b as usize).copied().unwrap_or(usize::MAX);
+                if ga == usize::MAX || gb == usize::MAX {
+                    continue;
+                }
+                let (Some(ra), Some(rb)) = (dsu.find(ga), dsu.find(gb)) else {
+                    continue;
+                };
+                if ra == rb {
+                    continue;
+                }
+                // Check distance between the two root hashes to prevent unbounded chain merges.
+                let (Some(ha), Some(hb)) = (
+                    hashes_by_id.get(root_hash_id[ra] as usize),
+                    hashes_by_id.get(root_hash_id[rb] as usize),
+                ) else {
+                    continue;
+                };
+                let root_dist = hamming_bitwise_fast::hamming_bitwise_fast(ha, hb);
+                if root_dist > tolerance {
+                    continue;
+                }
+                let (keep, drop_root) = if ra < rb { (ra, rb) } else { (rb, ra) };
+                if let Some(parent_slot) = dsu.parent.get_mut(drop_root) {
+                    *parent_slot = keep;
+                }
+                merge_sim[drop_root] = root_dist.max(sim);
+            }
+
+            let group_count = collected_similar_images.len();
+            let mut merged_groups: Vec<Vec<ImagesEntry>> = vec![Vec::new(); group_count];
+            for gi in 0..group_count {
+                let mut entries = mem::take(&mut collected_similar_images[gi]);
+                if entries.is_empty() {
+                    continue;
+                }
+                let root = dsu.find(gi).unwrap_or(gi);
+                if root != gi {
+                    let edge_sim = merge_sim[gi];
+                    for fe in &mut entries {
+                        fe.difference = fe.difference.max(edge_sim);
+                    }
+                }
+                merged_groups[root].append(&mut entries);
+            }
+            collected_similar_images.clear();
+            collected_similar_images.extend(merged_groups.into_iter().filter(|g| g.len() >= 2));
+        }
     }
 
     #[fun_time(message = "compare_hashes_with_non_zero_tolerance", level = "debug")]
     fn compare_hashes_with_non_zero_tolerance(
-        &self,
+        &mut self,
         hashes_by_id: &[ImHash],
         entries_by_id: &mut [Vec<ImagesEntry>],
         collected_similar_images: &mut Vec<Vec<ImagesEntry>>,
@@ -458,9 +578,7 @@ impl SimilarImages {
         stop_flag: &Arc<AtomicBool>,
         tolerance: u32,
     ) -> WorkContinueStatus {
-        // Multi-image hashes are always group masters and cannot be matched as children by other hashes,
-        // so omitting them from `indexed_ids` avoids unnecessary index entries and candidate checks.
-        let (base_ids, indexed_ids, is_multi_image) = self.split_hashes_by_id(entries_by_id);
+        let (base_ids, indexed_ids, is_multi_image) = self.split_hashes_by_id(hashes_by_id, entries_by_id, tolerance);
         let search_index = HashSearchIndex::build(hashes_by_id, &indexed_ids, tolerance);
 
         let progress_handler = prepare_thread_handler_common(
@@ -473,11 +591,15 @@ impl SimilarImages {
         let n = entries_by_id.len();
         let mut parent_children_count: Vec<u32> = vec![NOT_IN_PARENTS; n];
         let mut child_of: Vec<(u32, u32)> = vec![(NO_PARENT, 0); n];
+        let mut multi_merge_edges: Vec<(u32, u32, u32)> = Vec::new();
+        let mut global_results: Vec<(u32, Vec<(u32, u32)>)> = Vec::new();
+        let mut global_edge_count = 0usize;
+        let allow_multi_merge = !self.common_data.use_reference_folders;
 
-        // Process in chunks to bound temporary memory and let earlier chunks prune candidates
-        // whose already-assigned parent is closer than subsequent matches.
+        // Collect edges globally (up to MAX_GLOBAL_EDGES) so parent assignment depends on true
+        // global minimum distance rather than chunk boundaries.
         for chunk in base_ids.chunks(1000) {
-            let partial_results: Vec<(u32, Vec<(u32, u32)>)> = chunk
+            let chunk_out: Vec<(u32, Vec<(u32, u32)>, Vec<(u32, u32, u32)>)> = chunk
                 .into_par_iter()
                 .map_init(
                     || search_index.new_scratch(),
@@ -487,16 +609,31 @@ impl SimilarImages {
                         if check_if_stop_received(stop_flag) {
                             return None;
                         }
+                        let query_is_multi = is_multi_image.get(query_id as usize).copied().unwrap_or(false);
                         let mut found_items: Vec<(u32, u32)> = Vec::new();
+                        let mut local_multi_edges: Vec<(u32, u32, u32)> = Vec::new();
+
                         search_index.find_into(query_id, tolerance, scratch, |similarity, compared_id| {
                             let compared_idx = compared_id as usize;
-                            if similarity == 0
-                                || parent_children_count
-                                    .get(compared_idx)
-                                    .copied()
-                                    .unwrap_or(NOT_IN_PARENTS)
-                                    != NOT_IN_PARENTS
-                                || is_multi_image.get(compared_idx).copied().unwrap_or(false)
+                            if similarity == 0 || compared_id == query_id {
+                                return;
+                            }
+                            if is_multi_image.get(compared_idx).copied().unwrap_or(false) {
+                                if allow_multi_merge && query_is_multi {
+                                    let (lo, hi) = if query_id < compared_id {
+                                        (query_id, compared_id)
+                                    } else {
+                                        (compared_id, query_id)
+                                    };
+                                    local_multi_edges.push((similarity, lo, hi));
+                                }
+                                return;
+                            }
+                            if parent_children_count
+                                .get(compared_idx)
+                                .copied()
+                                .unwrap_or(NOT_IN_PARENTS)
+                                != NOT_IN_PARENTS
                             {
                                 return;
                             }
@@ -509,13 +646,13 @@ impl SimilarImages {
                             found_items.push((similarity, compared_id));
                         });
 
-                        if found_items.is_empty() && !is_multi_image.get(query_id as usize).copied().unwrap_or(false) {
+                        if found_items.is_empty() && local_multi_edges.is_empty() {
                             return Some(None);
                         }
 
                         // Sort deterministically by (similarity, compared_id)
                         found_items.sort_unstable();
-                        Some(Some((query_id, found_items)))
+                        Some(Some((query_id, found_items, local_multi_edges)))
                     },
                 )
                 .while_some()
@@ -527,8 +664,30 @@ impl SimilarImages {
                 return WorkContinueStatus::Stop;
             }
 
+            for (query_id, found_items, local_multi_edges) in chunk_out {
+                if !local_multi_edges.is_empty() {
+                    multi_merge_edges.extend(local_multi_edges);
+                }
+                if !found_items.is_empty() {
+                    global_edge_count = global_edge_count.saturating_add(found_items.len());
+                    global_results.push((query_id, found_items));
+                }
+            }
+
+            if global_edge_count >= MAX_GLOBAL_EDGES {
+                Self::connect_results_by_id(
+                    mem::take(&mut global_results),
+                    &mut parent_children_count,
+                    &mut child_of,
+                    &is_multi_image,
+                );
+                global_edge_count = 0;
+            }
+        }
+
+        if !global_results.is_empty() {
             Self::connect_results_by_id(
-                partial_results,
+                global_results,
                 &mut parent_children_count,
                 &mut child_of,
                 &is_multi_image,
@@ -547,6 +706,29 @@ impl SimilarImages {
 
         progress_handler.join_thread();
 
+        // Retain hashes (with primary orientation at index 0) only for entries in surviving groups.
+        for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
+            let is_active_parent = (child_count != NOT_IN_PARENTS && child_count > 0) || is_multi;
+            let is_active_child = child_of.get(id).is_some_and(|&(p, _)| p != NO_PARENT);
+            if !is_active_parent && !is_active_child {
+                continue;
+            }
+            let hash = &hashes_by_id[id];
+            let is_primary = self.primary_hashes.is_empty() || self.primary_hashes.contains(hash);
+            if let Some(entries) = entries_by_id.get(id) {
+                for fe in entries {
+                    let slot = self.group_hashes.entry(fe.path.clone()).or_default();
+                    if is_primary {
+                        if !slot.contains(hash) {
+                            slot.insert(0, hash.clone());
+                        }
+                    } else if !slot.contains(hash) {
+                        slot.push(hash.clone());
+                    }
+                }
+            }
+        }
+
         check_for_duplicated_things_by_id(
             self.get_params().geometric_invariance,
             &parent_children_count,
@@ -555,11 +737,14 @@ impl SimilarImages {
             "post-grouping",
         );
         Self::collect_hash_compare_result_by_id(
+            hashes_by_id,
             &parent_children_count,
             &is_multi_image,
             &child_of,
+            &mut multi_merge_edges,
             entries_by_id,
             collected_similar_images,
+            tolerance,
         );
 
         WorkContinueStatus::Continue
@@ -591,7 +776,7 @@ impl SimilarImages {
             .flatten()
             .collect();
 
-        flattened_partial_results.sort_by_key(|(_parent, (similarity, _compared_id))| *similarity);
+        flattened_partial_results.sort_by_key(|(parent, (similarity, compared_id))| (*similarity, *parent, *compared_id));
 
         for (original_id, (similarity, compared_id)) in flattened_partial_results {
             let compared_idx = compared_id as usize;
@@ -680,9 +865,21 @@ impl SimilarImages {
         let mut collected_similar_images: Vec<Vec<ImagesEntry>> = Vec::new();
 
         // Checking entries with tolerance 0 is really easy and fast, because only entries with same hashes need to be checked
+        self.group_hashes.clear();
         if tolerance == 0 {
-            for (_hash, vec_file_entry) in all_hashed_images {
+            for (hash, vec_file_entry) in all_hashed_images {
                 if vec_file_entry.len() >= 2 {
+                    let is_primary = self.primary_hashes.is_empty() || self.primary_hashes.contains(&hash);
+                    for fe in &vec_file_entry {
+                        let slot = self.group_hashes.entry(fe.path.clone()).or_default();
+                        if is_primary {
+                            if !slot.contains(&hash) {
+                                slot.insert(0, hash.clone());
+                            }
+                        } else if !slot.contains(&hash) {
+                            slot.push(hash.clone());
+                        }
+                    }
                     collected_similar_images.push(vec_file_entry);
                 }
             }
@@ -730,6 +927,7 @@ impl SimilarImages {
 
         // Clean unused data to save ram
         self.image_hashes = Default::default();
+        self.primary_hashes = Default::default();
         self.images_to_check = Default::default();
 
         WorkContinueStatus::Continue
@@ -789,49 +987,175 @@ impl SimilarImages {
 
         let mut path_to_id: HashMap<String, usize> = HashMap::new();
         let mut entries_by_id: Vec<ImagesEntry> = Vec::new();
+        let mut group_member_ids: Vec<Vec<usize>> = Vec::with_capacity(groups.len());
+        let mut path_group_counts: Vec<usize> = Vec::new();
 
         for group in &groups {
+            let mut ids = Vec::with_capacity(group.len());
             for entry in group {
                 let key = entry.path.to_string_lossy().to_string();
-                if let Some(id) = path_to_id.get(&key).copied() {
+                let id = if let Some(id) = path_to_id.get(&key).copied() {
                     if let Some(existing_entry) = entries_by_id.get_mut(id) {
                         existing_entry.difference = existing_entry.difference.min(entry.difference);
                     }
+                    id
                 } else {
                     let id = entries_by_id.len();
                     path_to_id.insert(key, id);
                     entries_by_id.push(entry.clone());
+                    path_group_counts.push(0);
+                    id
+                };
+                if !ids.contains(&id) {
+                    ids.push(id);
+                    path_group_counts[id] += 1;
+                }
+            }
+            if ids.len() >= 2 {
+                group_member_ids.push(ids);
+            }
+        }
+
+        // Fast path: no overlapping paths across groups (always true when geometric invariance is Off).
+        if path_group_counts.iter().all(|&c| c <= 1) {
+            self.similar_vectors = group_member_ids
+                .into_iter()
+                .map(|ids| ids.into_iter().map(|id| entries_by_id[id].clone()).collect())
+                .collect();
+            return;
+        }
+
+        // When no retained hashes exist (e.g. unit tests calling merge_overlapping_groups directly),
+        // fall back to unconstrained DSU merge.
+        let use_hash_constraint = !self.group_hashes.is_empty();
+        let tolerance = self.get_params().max_difference;
+        let max_merge_dist = if tolerance == 0 {
+            0
+        } else {
+            tolerance.saturating_add(tolerance / 2)
+        };
+
+        let dist_between = |a_id: usize, b_id: usize| -> Option<u32> {
+            let a_hashes = self.group_hashes.get(&entries_by_id[a_id].path)?;
+            let b_hashes = self.group_hashes.get(&entries_by_id[b_id].path)?;
+            Some(super::min_symmetric_hash_distance(a_hashes, b_hashes))
+        };
+
+        let num_groups = group_member_ids.len();
+        let mut dsu = DisjointSet::new(num_groups);
+        let mut cluster_members: Vec<Vec<usize>> = group_member_ids.clone();
+        let mut cluster_anchors: Vec<usize> = group_member_ids.iter().map(|ids| ids[0]).collect();
+
+        // Build list of groups touching each overlapping path.
+        let mut path_to_groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (gi, ids) in group_member_ids.iter().enumerate() {
+            for &pid in ids {
+                if path_group_counts[pid] >= 2 {
+                    path_to_groups.entry(pid).or_default().push(gi);
                 }
             }
         }
 
-        let mut dsu = DisjointSet::new(entries_by_id.len());
-        for group in groups {
-            let mut ids = group
-                .iter()
-                .filter_map(|entry| path_to_id.get(entry.path.to_string_lossy().as_ref()).copied())
-                .collect::<Vec<_>>();
-            ids.sort_unstable();
-            ids.dedup();
-            if ids.len() < 2 {
-                continue;
+        let mut bridge_pairs: Vec<(usize, usize)> = Vec::new();
+        for g_list in path_to_groups.values() {
+            for i in 0..g_list.len() {
+                for j in (i + 1)..g_list.len() {
+                    let (a, b) = (g_list[i], g_list[j]);
+                    bridge_pairs.push(if a < b { (a, b) } else { (b, a) });
+                }
             }
-            let Some((&base, remaining_ids)) = ids.split_first() else {
+        }
+        bridge_pairs.sort_unstable();
+        bridge_pairs.dedup();
+
+        for (ga, gb) in bridge_pairs {
+            let (Some(ra), Some(rb)) = (dsu.find(ga), dsu.find(gb)) else {
                 continue;
             };
-            for id in remaining_ids {
-                dsu.union(base, *id);
+            if ra == rb {
+                continue;
+            }
+            let (keep, merge_in) = if cluster_members[ra].len() >= cluster_members[rb].len() {
+                (ra, rb)
+            } else {
+                (rb, ra)
+            };
+            if use_hash_constraint {
+                let anchor = cluster_anchors[keep];
+                let can_merge = cluster_members[merge_in]
+                    .iter()
+                    .all(|&mid| mid == anchor || dist_between(anchor, mid).is_some_and(|d| d <= max_merge_dist));
+                if !can_merge {
+                    continue;
+                }
+            }
+            if let Some(parent_slot) = dsu.parent.get_mut(merge_in) {
+                *parent_slot = keep;
+            }
+            let incoming = mem::take(&mut cluster_members[merge_in]);
+            for mid in incoming {
+                if !cluster_members[keep].contains(&mid) {
+                    cluster_members[keep].push(mid);
+                }
             }
         }
 
-        let mut merged: IndexMap<usize, Vec<ImagesEntry>> = IndexMap::new();
-        for (id, entry) in entries_by_id.into_iter().enumerate() {
-            if let Some(root) = dsu.find(id) {
-                merged.entry(root).or_default().push(entry);
+        // Collect surviving non-empty clusters.
+        let mut final_clusters: Vec<(usize, Vec<usize>)> = Vec::new();
+        for gi in 0..num_groups {
+            let members = mem::take(&mut cluster_members[gi]);
+            if !members.is_empty() {
+                final_clusters.push((cluster_anchors[gi], members));
             }
         }
 
-        self.similar_vectors = merged.into_values().filter(|group| group.len() > 1).collect();
+        // If any merge was refused due to chain-drift protection, assign each shared path to
+        // exactly one cluster (closest to its anchor) so no path appears in multiple groups.
+        let mut assigned_cluster: HashMap<usize, (usize, u32)> = HashMap::new();
+        for (ci, &(anchor, ref members)) in final_clusters.iter().enumerate() {
+            let cluster_len = members.len();
+            for &pid in members {
+                let dist = if pid == anchor {
+                    0
+                } else {
+                    dist_between(anchor, pid).unwrap_or(entries_by_id[pid].difference)
+                };
+                match assigned_cluster.get(&pid) {
+                    None => {
+                        assigned_cluster.insert(pid, (ci, dist));
+                    }
+                    Some(&(prev_ci, prev_dist)) => {
+                        let prev_len = final_clusters[prev_ci].1.len();
+                        if dist < prev_dist || (dist == prev_dist && cluster_len > prev_len) {
+                            assigned_cluster.insert(pid, (ci, dist));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut result_groups: Vec<Vec<ImagesEntry>> = Vec::with_capacity(final_clusters.len());
+        for (ci, (anchor, members)) in final_clusters.into_iter().enumerate() {
+            let mut out: Vec<ImagesEntry> = Vec::new();
+            for pid in members {
+                if assigned_cluster.get(&pid).is_some_and(|&(owner, _)| owner == ci) {
+                    let mut entry = entries_by_id[pid].clone();
+                    if use_hash_constraint {
+                        entry.difference = if pid == anchor {
+                            0
+                        } else {
+                            dist_between(anchor, pid).unwrap_or(entry.difference)
+                        };
+                    }
+                    out.push(entry);
+                }
+            }
+            if out.len() > 1 {
+                result_groups.push(out);
+            }
+        }
+
+        self.similar_vectors = result_groups;
     }
 
     #[fun_time(message = "remove_multiple_records_from_reference_folders", level = "debug")]
@@ -1451,6 +1775,130 @@ mod tests {
         let fe1_again = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 2], "abc.txt");
 
         SimilarImages::verify_duplicated_items(&[vec![fe1], vec![fe1_again]]);
+    }
+
+    #[test]
+    fn test_normal_mode_merges_two_multi_image_groups() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 1;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        // Group A shares hash H_A; Group B shares hash H_B with Hamming(H_A, H_B) == 1.
+        let h_a = vec![1u8, 2, 3, 4, 5, 6, 7, 0b0000_0000];
+        let h_b = vec![1u8, 2, 3, 4, 5, 6, 7, 0b0000_0001];
+
+        add_hashes(
+            &mut similar_images.image_hashes,
+            vec![
+                create_random_file_entry(h_a.clone(), "a1.jpg"),
+                create_random_file_entry(h_a, "a2.jpg"),
+                create_random_file_entry(h_b.clone(), "b1.jpg"),
+                create_random_file_entry(h_b, "b2.jpg"),
+            ],
+        );
+
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        let groups = similar_images.get_similar_images();
+        SimilarImages::verify_duplicated_items(groups);
+        assert_eq!(groups.len(), 1, "two multi-image groups within tolerance must merge");
+        assert_eq!(groups[0].len(), 4);
+    }
+
+    #[test]
+    fn test_primary_hashes_only_indexed_when_geometric_invariance_enabled() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 2;
+        parameters.geometric_invariance = GeometricInvariance::MirrorFlipRotate90;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        let mut e_a = create_random_file_entry(vec![], "a.jpg");
+        let h_a_primary = vec![0xAA, 0x55, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let h_a_rot90 = vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        e_a.hashes = vec![h_a_primary.clone(), h_a_rot90.clone()];
+        similar_images.add_hashes_to_map(e_a);
+
+        let mut e_b = create_random_file_entry(vec![], "b.jpg");
+        // Within Hamming distance 1 of h_a_rot90 (simulating B being a slightly modified rotated copy of A).
+        let h_b_primary = vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x89];
+        e_b.hashes = vec![h_b_primary.clone()];
+        similar_images.add_hashes_to_map(e_b);
+
+        assert!(similar_images.primary_hashes.contains(&h_a_primary));
+        assert!(similar_images.primary_hashes.contains(&h_b_primary));
+        assert!(!similar_images.primary_hashes.contains(&h_a_rot90));
+
+        let hashes_by_id: Vec<ImHash> = similar_images.image_hashes.keys().cloned().collect();
+        let entries_by_id: Vec<Vec<ImagesEntry>> = similar_images.image_hashes.values().cloned().collect();
+        let (base_ids, indexed_ids, _) = similar_images.split_hashes_by_id(&hashes_by_id, &entries_by_id, 2);
+        assert_eq!(base_ids.len(), 3);
+        assert_eq!(indexed_ids.len(), 2, "only primary hashes should enter search index");
+
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        let groups = similar_images.get_similar_images();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 2);
+    }
+
+    #[test]
+    fn test_merge_overlapping_groups_blocks_chain_drift() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 4;
+        parameters.geometric_invariance = GeometricInvariance::MirrorFlipRotate90;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        let h_a = vec![0b0000_0000, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00];
+        let h_b = vec![0b0000_0111, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00]; // d(A,B)=3
+        let h_c = vec![0b0011_1111, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00]; // d(B,C)=3, d(A,C)=6
+        let h_d = vec![0b0011_1111, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0b0000_0111]; // d(C,D)=3, d(A,D)=9
+
+        let fe_a = create_random_file_entry(h_a.clone(), "a.jpg");
+        let fe_b = create_random_file_entry(h_b.clone(), "b.jpg");
+        let fe_c = create_random_file_entry(h_c.clone(), "c.jpg");
+        let fe_d = create_random_file_entry(h_d.clone(), "d.jpg");
+
+        similar_images.group_hashes.insert(PathBuf::from("a.jpg"), vec![h_a]);
+        similar_images.group_hashes.insert(PathBuf::from("b.jpg"), vec![h_b]);
+        similar_images.group_hashes.insert(PathBuf::from("c.jpg"), vec![h_c]);
+        similar_images.group_hashes.insert(PathBuf::from("d.jpg"), vec![h_d]);
+
+        similar_images.similar_vectors = vec![
+            vec![fe_a, fe_b.clone()],
+            vec![fe_b, fe_c.clone()],
+            vec![fe_c, fe_d],
+        ];
+
+        similar_images.merge_overlapping_groups();
+        let groups = similar_images.get_similar_images();
+        SimilarImages::verify_duplicated_items(groups);
+        // max_merge_dist = 4 + 2 = 6; D has distance 9 from A so chain must be broken.
+        assert!(
+            groups.iter().all(|g| g.len() < 4),
+            "chain A~B~C~D must not collapse into a single group: {groups:?}"
+        );
+    }
+
+    #[test]
+    fn test_low_entropy_hash_filtered_at_medium_tolerance() {
+        let dark1 = vec![0u8, 0, 0, 0, 0, 0, 0, 0b0000_0001]; // popcount = 1
+        let dark2 = vec![0u8, 0, 0, 0, 0, 0, 0, 0b0000_0010]; // popcount = 1, dist = 2
+        assert!(SimilarImages::is_hash_low_entropy_for_tolerance(&dark1, 4));
+        assert!(!SimilarImages::is_hash_low_entropy_for_tolerance(&dark1, 2));
+
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 4;
+        let mut similar_images = SimilarImages::new(parameters);
+        add_hashes(
+            &mut similar_images.image_hashes,
+            vec![
+                create_random_file_entry(dark1, "dark1.jpg"),
+                create_random_file_entry(dark2, "dark2.jpg"),
+            ],
+        );
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        assert!(
+            similar_images.get_similar_images().is_empty(),
+            "low-entropy dark hashes must not fuzzily cluster at Medium tolerance"
+        );
     }
 
     #[test]

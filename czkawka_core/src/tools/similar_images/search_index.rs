@@ -176,27 +176,89 @@ struct Mih64Index {
     tables: Vec<CsrTable>,
 }
 
-impl Mih64Index {
-    fn build(hashes: Vec<u64>, indexed_ids: &[u32], tolerance: u32) -> Self {
-        let num_chunks: u32 = match tolerance {
-            1 => 2,
-            2 => 3,
-            3 => 4,
-            4 | 6..=9 | 12..=14 => 5,
-            _ => 6, // 5, 10, 11, 15, 16
-        };
-        let base_width = 64 / num_chunks;
-        let extra_bits = 64 % num_chunks;
-        let q = tolerance / num_chunks;
-        let rem = tolerance % num_chunks;
+/// Computes `(width, max_radius)` per chunk for a 64-bit MIH table using the pigeonhole principle.
+/// Returns `None` if any chunk would require radius > 2 (not supported by `CsrTable::probe_chunk`).
+fn mih64_chunk_params(num_chunks: u32, tolerance: u32) -> Option<(Vec<(u32, u32)>, usize)> {
+    let base_width = 64 / num_chunks;
+    let extra_bits = 64 % num_chunks;
+    let q = tolerance / num_chunks;
+    let rem = tolerance % num_chunks;
 
-        let mut tables = Vec::with_capacity(num_chunks as usize);
+    let mut chunks = Vec::with_capacity(num_chunks as usize);
+    let mut total_probes = 0usize;
+    for i in 0..num_chunks {
+        let width = base_width + u32::from(i < extra_bits);
+        // Pigeonhole: first (rem + 1) chunks need radius q; remaining chunks need radius q - 1.
+        // Sum of (radius_i + 1) = (rem + 1)*(q + 1) + (m - rem - 1)*q = m*q + rem + 1 = tolerance + 1.
+        let max_radius = if i <= rem { q } else { q.saturating_sub(1) };
+        let w = width as usize;
+        let probes = match max_radius {
+            0 => 1,
+            1 => 1 + w,
+            2 => 1 + w + w * w.saturating_sub(1) / 2,
+            _ => return None,
+        };
+        total_probes = total_probes.saturating_add(probes);
+        chunks.push((width, max_radius));
+    }
+    Some((chunks, total_probes))
+}
+
+/// Selects the best MIH64 chunk count for `(tolerance, indexed_len)`, or returns `None`
+/// when contiguous linear scanning (`Flat64Index`) is expected to be faster.
+fn select_mih64_chunks(tolerance: u32, indexed_len: usize) -> Option<u32> {
+    if indexed_len < LINEAR_SCAN_THRESHOLD || !(1..=MIH64_MAX_TOLERANCE).contains(&tolerance) {
+        return None;
+    }
+
+    let n = indexed_len as f64;
+    let mut best: Option<(f64, u32)> = None;
+
+    for num_chunks in 2..=7u32 {
+        let Some((chunks, total_probes)) = mih64_chunk_params(num_chunks, tolerance) else {
+            continue;
+        };
+        // Avoid MIH random bucket probing when dataset size isn't substantially larger than probe count.
+        if indexed_len <= total_probes.saturating_mul(4) {
+            continue;
+        }
+        let mut est_candidates = 0.0_f64;
+        for (width, max_radius) in chunks {
+            let w = width as usize;
+            let table_probes = match max_radius {
+                0 => 1,
+                1 => 1 + w,
+                _ => 1 + w + w * w.saturating_sub(1) / 2,
+            } as f64;
+            let bucket_bits = if width <= 13 {
+                width
+            } else {
+                indexed_len
+                    .max(1)
+                    .next_power_of_two()
+                    .trailing_zeros()
+                    .clamp(8, 14)
+            };
+            let num_buckets = (1usize << bucket_bits) as f64;
+            est_candidates += table_probes * (n / num_buckets);
+        }
+        let score = (total_probes.saturating_mul(4) as f64) + est_candidates;
+        if score < n && best.is_none_or(|(best_score, _)| score < best_score) {
+            best = Some((score, num_chunks));
+        }
+    }
+
+    best.map(|(_, num_chunks)| num_chunks)
+}
+
+impl Mih64Index {
+    fn build(hashes: Vec<u64>, indexed_ids: &[u32], tolerance: u32, num_chunks: u32) -> Self {
+        let (chunks, _) = mih64_chunk_params(num_chunks, tolerance)
+            .expect("select_mih64_chunks only returns chunk counts with max_radius <= 2");
+
+        let mut tables = Vec::with_capacity(chunks.len());
         let mut shift = 0u32;
-        for i in 0..num_chunks {
-            let width = base_width + u32::from(i < extra_bits);
-            // Pigeonhole: first (rem + 1) chunks need radius q; remaining chunks need radius q - 1.
-            // Sum of (radius_i + 1) = (rem + 1)*(q + 1) + (m - rem - 1)*q = m*q + rem + 1 = tolerance + 1.
-            let max_radius = if i <= rem { q } else { q.saturating_sub(1) };
+        for (width, max_radius) in chunks {
             tables.push(CsrTable::build(&hashes, indexed_ids, shift, width, max_radius));
             shift += width;
         }
@@ -237,19 +299,30 @@ impl Mih64Index {
     }
 }
 
-/// Contiguous 64-bit hash linear scan used for small datasets or very large tolerances.
+/// Contiguous 64-bit hash linear scan used for small/medium datasets or large tolerances.
+/// Uses Structure-of-Arrays layout (8 bytes/hash instead of padded 16-byte tuples) and
+/// 4-way unrolling to stay cache-resident and auto-vectorize cleanly (including ARM64 NEON).
 struct Flat64Index {
     hashes: Vec<u64>,
-    indexed: Vec<(u32, u64)>,
+    indexed_ids: Vec<u32>,
+    indexed_hashes: Vec<u64>,
 }
 
 impl Flat64Index {
     fn build(hashes: Vec<u64>, indexed_ids: &[u32]) -> Self {
-        let indexed = indexed_ids
-            .iter()
-            .filter_map(|&id| hashes.get(id as usize).map(|&h| (id, h)))
-            .collect();
-        Self { hashes, indexed }
+        let mut ids = Vec::with_capacity(indexed_ids.len());
+        let mut vals = Vec::with_capacity(indexed_ids.len());
+        for &id in indexed_ids {
+            if let Some(&h) = hashes.get(id as usize) {
+                ids.push(id);
+                vals.push(h);
+            }
+        }
+        Self {
+            hashes,
+            indexed_ids: ids,
+            indexed_hashes: vals,
+        }
     }
 
     fn find_into<F>(&self, query_id: u32, tolerance: u32, mut on_match: F)
@@ -259,7 +332,27 @@ impl Flat64Index {
         let Some(&query_hash) = self.hashes.get(query_id as usize) else {
             return;
         };
-        for &(cand_id, cand_hash) in &self.indexed {
+        let (h_chunks, h_rem) = self.indexed_hashes.as_chunks::<4>();
+        let (id_chunks, id_rem) = self.indexed_ids.as_chunks::<4>();
+        for (hc, ic) in h_chunks.iter().zip(id_chunks.iter()) {
+            let d0 = (query_hash ^ hc[0]).count_ones();
+            let d1 = (query_hash ^ hc[1]).count_ones();
+            let d2 = (query_hash ^ hc[2]).count_ones();
+            let d3 = (query_hash ^ hc[3]).count_ones();
+            if d0 <= tolerance {
+                on_match(d0, ic[0]);
+            }
+            if d1 <= tolerance {
+                on_match(d1, ic[1]);
+            }
+            if d2 <= tolerance {
+                on_match(d2, ic[2]);
+            }
+            if d3 <= tolerance {
+                on_match(d3, ic[3]);
+            }
+        }
+        for (&cand_hash, &cand_id) in h_rem.iter().zip(id_rem.iter()) {
             let dist = (query_hash ^ cand_hash).count_ones();
             if dist <= tolerance {
                 on_match(dist, cand_id);
@@ -381,8 +474,8 @@ impl HashSearchIndex {
                     })
                     .collect();
 
-                if indexed_ids.len() >= LINEAR_SCAN_THRESHOLD && (1..=MIH64_MAX_TOLERANCE).contains(&tolerance) {
-                    Self::Mih64(Mih64Index::build(hashes_u64, indexed_ids, tolerance))
+                if let Some(num_chunks) = select_mih64_chunks(tolerance, indexed_ids.len()) {
+                    Self::Mih64(Mih64Index::build(hashes_u64, indexed_ids, tolerance, num_chunks))
                 } else {
                     Self::Flat64(Flat64Index::build(hashes_u64, indexed_ids))
                 }
@@ -518,7 +611,7 @@ mod tests {
 
         for tolerance in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20] {
             let index = HashSearchIndex::build(&hashes, &indexed_ids, tolerance);
-            if tolerance <= MIH64_MAX_TOLERANCE {
+            if select_mih64_chunks(tolerance, indexed_ids.len()).is_some() {
                 assert!(matches!(index, HashSearchIndex::Mih64(_)));
             } else {
                 assert!(matches!(index, HashSearchIndex::Flat64(_)));
@@ -530,6 +623,14 @@ mod tests {
                 assert_eq!(got, expected, "mismatch at tolerance={tolerance}, query_id={query_id}");
             }
         }
+    }
+
+    #[test]
+    fn adaptive_selection_prefers_flat64_for_medium_high_tolerance_and_mih64_for_large() {
+        assert!(select_mih64_chunks(14, 500).is_none());
+        assert!(select_mih64_chunks(16, 500).is_none());
+        assert!(select_mih64_chunks(14, 2500).is_some());
+        assert!(select_mih64_chunks(16, 2500).is_some());
     }
 
     #[test]
