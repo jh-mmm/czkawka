@@ -322,17 +322,36 @@ impl Directories {
     where
         T: ResultEntry,
     {
+        self.filter_reference_folders_by(entries_to_check, |a, b| {
+            b.get_size()
+                .cmp(&a.get_size())
+                .then_with(|| a.get_path().cmp(b.get_path()))
+        })
+    }
+
+    pub(crate) fn filter_reference_folders_by<T, F>(
+        &self,
+        entries_to_check: Vec<Vec<T>>,
+        mut cmp: F,
+    ) -> Vec<(T, Vec<T>)>
+    where
+        T: ResultEntry,
+        F: FnMut(&T, &T) -> std::cmp::Ordering,
+    {
         entries_to_check
             .into_iter()
             .filter_map(|vec_file_entry| {
-                let (mut files_from_referenced_folders, normal_files): (Vec<_>, Vec<_>) = vec_file_entry
+                let (files_from_referenced_folders, normal_files): (Vec<_>, Vec<_>) = vec_file_entry
                     .into_iter()
                     .partition(|e| self.is_in_referenced_directory(e.get_path()));
 
                 if normal_files.is_empty() {
                     None
                 } else {
-                    files_from_referenced_folders.pop().map(|file| (file, normal_files))
+                    files_from_referenced_folders
+                        .into_iter()
+                        .min_by(&mut cmp)
+                        .map(|file| (file, normal_files))
                 }
             })
             .collect::<Vec<(T, Vec<T>)>>()

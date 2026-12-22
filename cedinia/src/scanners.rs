@@ -242,6 +242,14 @@ pub(crate) fn scan_empty_folders<H: ScanResultHandler>(
     items
 }
 
+/// Maps Hamming distance in a balanced perceptual-hash space to an intuitive 0..=100%
+/// similarity score where distance 0 is 100% and distance `total_bits / 2` (expected
+/// distance between two unrelated random images) maps to 0%.
+fn perceptual_similarity_pct(diff: u32, total_bits: u32) -> u32 {
+    let half_bits = (total_bits / 2).max(1);
+    (half_bits.saturating_sub(diff) * 100 + half_bits / 2) / half_bits
+}
+
 pub(crate) fn scan_similar_images<H: ScanResultHandler>(
     dirs: Vec<PathBuf>,
     similarity_preset: czkawka_core::tools::similar_images::SimilarityPreset,
@@ -302,25 +310,58 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
 
     groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config, &dirs);
 
-    // Sort items inside each group so the highest-resolution / largest image is shown first,
+    // Sort items inside each group so the largest / highest-resolution image is shown first,
     // then recompute each item's displayed distance relative to the group anchor (reference
-    // image if present, otherwise the highest-resolution image at index 0).
+    // image if present, otherwise the largest-file image at index 0).
     for (ref_img, dup_imgs) in &mut groups {
         dup_imgs.sort_by(|a, b| {
             let res_a = u64::from(a.width) * u64::from(a.height);
             let res_b = u64::from(b.width) * u64::from(b.height);
-            res_b
-                .cmp(&res_a)
-                .then_with(|| b.size.cmp(&a.size))
+            b.size
+                .cmp(&a.size)
+                .then_with(|| res_b.cmp(&res_a))
                 .then_with(|| a.difference.cmp(&b.difference))
                 .then_with(|| a.path.cmp(&b.path))
         });
         if let Some(anchor) = ref_img.as_mut() {
             anchor.difference = 0;
             tool.recompute_difference_from_anchor(anchor, dup_imgs);
-        } else if let Some((anchor, rest)) = dup_imgs.split_first_mut() {
-            anchor.difference = 0;
-            tool.recompute_difference_from_anchor(anchor, rest);
+        } else if !dup_imgs.is_empty() {
+            // Prefer the largest-file image as anchor when all peers remain within
+            // `max_diff`. Otherwise fall back to the core cluster anchor (or the member
+            // minimizing max distance) so triangle-inequality drift never displays Δ > max_diff.
+            let mut probe = dup_imgs.clone();
+            let max_dist_for = |idx: usize, buf: &mut [ImagesEntry]| -> Option<u32> {
+                let anchor = buf.get(idx)?.clone();
+                tool.recompute_difference_from_anchor(&anchor, buf);
+                buf.iter().map(|e| e.difference).max()
+            };
+            let mut chosen_idx = 0usize;
+            let first_max = max_dist_for(0, &mut probe).unwrap_or(0);
+            if first_max > max_diff {
+                let mut lowest_max = first_max;
+                let mut candidates: Vec<usize> = (1..dup_imgs.len()).collect();
+                candidates.sort_by_key(|&i| dup_imgs.get(i).is_none_or(|e| e.difference != 0));
+                for ci in candidates {
+                    probe.clone_from(dup_imgs);
+                    let m = max_dist_for(ci, &mut probe).unwrap_or(u32::MAX);
+                    if m < lowest_max {
+                        lowest_max = m;
+                        chosen_idx = ci;
+                        if m <= max_diff {
+                            break;
+                        }
+                    }
+                }
+            }
+            if chosen_idx != 0 {
+                let anchor = dup_imgs.remove(chosen_idx);
+                dup_imgs.insert(0, anchor);
+            }
+            if let Some((anchor, rest)) = dup_imgs.split_first_mut() {
+                anchor.difference = 0;
+                tool.recompute_difference_from_anchor(anchor, rest);
+            }
         }
     }
 
@@ -342,7 +383,7 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
         )));
 
         let make_img_item = |img: &ImagesEntry, is_reference: bool| {
-            let sim_pct = (total_bits.saturating_sub(img.difference) * 100) / total_bits;
+            let sim_pct = perceptual_similarity_pct(img.difference, total_bits);
             let dims = format!("{}x{} · {}% (Δ{})", img.width, img.height, sim_pct, img.difference);
             let (mod_hi, mod_lo) = size_to_hi_lo(img.modified_date);
             let (size_hi, size_lo) = size_to_hi_lo(img.size);
@@ -879,4 +920,23 @@ pub(crate) fn scan_similar_videos<H: ScanResultHandler>(
         }
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::perceptual_similarity_pct;
+
+    #[test]
+    fn perceptual_similarity_pct_scales_against_random_baseline() {
+        assert_eq!(perceptual_similarity_pct(0, 64), 100);
+        assert_eq!(perceptual_similarity_pct(1, 64), 97);
+        assert_eq!(perceptual_similarity_pct(4, 64), 88);
+        assert_eq!(perceptual_similarity_pct(16, 64), 50);
+        assert_eq!(perceptual_similarity_pct(24, 64), 25);
+        assert_eq!(perceptual_similarity_pct(32, 64), 0);
+        assert_eq!(perceptual_similarity_pct(48, 64), 0);
+        assert_eq!(perceptual_similarity_pct(0, 256), 100);
+        assert_eq!(perceptual_similarity_pct(64, 256), 50);
+        assert_eq!(perceptual_similarity_pct(128, 256), 0);
+    }
 }

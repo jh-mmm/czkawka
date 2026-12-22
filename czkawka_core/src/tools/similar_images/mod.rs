@@ -40,6 +40,7 @@ pub struct ImagesEntry {
     pub modified_date: u64,
     pub hashes: Vec<ImHash>,
     pub difference: u32,
+    pub is_low_entropy: bool,
     #[serde(skip)]
     pub hash_signature: u64,
 }
@@ -66,6 +67,7 @@ impl FileEntry {
             height: 0,
             hashes: Vec::new(),
             difference: 0,
+            is_low_entropy: false,
             hash_signature: 0,
         }
     }
@@ -166,6 +168,10 @@ pub struct SimilarImages {
     // Original-orientation hashes recorded when geometric invariance is enabled so the
     // search index only indexes primary orientations (reducing index size by 4x-8x).
     primary_hashes: HashSet<ImHash>,
+    // Per-image true primary hash (first valid original-orientation hash) recorded when
+    // geometric invariance is enabled so `group_hashes` always places each image's own
+    // primary hash at index 0 even when it collides with another image's transformed hash.
+    primary_hash_by_path: HashMap<PathBuf, ImHash>,
     // Hashes retained only for surviving similar-image groups (primary hash at index 0)
     // so overlap merging and UI anchor-based difference recomputation can stay exact.
     group_hashes: HashMap<PathBuf, Vec<ImHash>>,

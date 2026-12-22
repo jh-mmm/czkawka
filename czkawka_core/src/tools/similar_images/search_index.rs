@@ -16,6 +16,28 @@ const LINEAR_SCAN_THRESHOLD: usize = 128;
 /// Covers every preset for 8x8 hashes (`Original` through `Minimal = 16`).
 const MIH64_MAX_TOLERANCE: u32 = 16;
 
+/// Relative cost of a single random CSR bucket probe compared to scanning one contiguous `u64`
+/// in `Flat64Index` (L1/L2 cache-resident, hardware-prefetched, auto-vectorized XOR+POPCNT).
+const MIH64_PROBE_COST: f64 = 8.0;
+
+/// Relative cost of evaluating one MIH candidate (reading `cand_id`, random `seen_gen` check/mark,
+/// random `hashes[cand_id]` load, and branch) compared to one contiguous `u64` linear scan element.
+const MIH64_CANDIDATE_COST: f64 = 6.0;
+
+/// Bijection on bit positions `0..64` (`bit -> (bit * 27) & 63`) that decorrelates spatially
+/// adjacent bits in 8x8 DCT/gradient hashes across MIH chunks to avoid hot buckets while
+/// preserving exact Hamming distance (`popcount(p(a) ^ p(b)) == popcount(a ^ b)`).
+#[inline]
+fn permute_bits_64(mut x: u64) -> u64 {
+    let mut out = 0u64;
+    while x != 0 {
+        let bit = x.trailing_zeros();
+        out |= 1u64 << ((bit * 27) & 63);
+        x &= x - 1;
+    }
+    out
+}
+
 /// Fibonacci hashing multiplier used when folding chunks wider than 13 bits
 /// into compact CSR bucket arrays.
 const FIB_HASH_MULT: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -219,7 +241,7 @@ fn select_mih64_chunks(tolerance: u32, indexed_len: usize) -> Option<u32> {
             continue;
         };
         // Avoid MIH random bucket probing when dataset size isn't substantially larger than probe count.
-        if indexed_len <= total_probes.saturating_mul(4) {
+        if indexed_len <= total_probes.saturating_mul(8) {
             continue;
         }
         let mut est_candidates = 0.0_f64;
@@ -242,7 +264,7 @@ fn select_mih64_chunks(tolerance: u32, indexed_len: usize) -> Option<u32> {
             let num_buckets = (1usize << bucket_bits) as f64;
             est_candidates += table_probes * (n / num_buckets);
         }
-        let score = (total_probes.saturating_mul(4) as f64) + est_candidates;
+        let score = (total_probes as f64) * MIH64_PROBE_COST + est_candidates * MIH64_CANDIDATE_COST;
         if score < n && best.is_none_or(|(best_score, _)| score < best_score) {
             best = Some((score, num_chunks));
         }
@@ -256,14 +278,18 @@ impl Mih64Index {
         let (chunks, _) = mih64_chunk_params(num_chunks, tolerance)
             .expect("select_mih64_chunks only returns chunk counts with max_radius <= 2");
 
+        let permuted_hashes: Vec<u64> = hashes.into_iter().map(permute_bits_64).collect();
         let mut tables = Vec::with_capacity(chunks.len());
         let mut shift = 0u32;
         for (width, max_radius) in chunks {
-            tables.push(CsrTable::build(&hashes, indexed_ids, shift, width, max_radius));
+            tables.push(CsrTable::build(&permuted_hashes, indexed_ids, shift, width, max_radius));
             shift += width;
         }
 
-        Self { hashes, tables }
+        Self {
+            hashes: permuted_hashes,
+            tables,
+        }
     }
 
     fn find_into<F>(&self, query_id: u32, tolerance: u32, scratch: &mut SearchScratch, mut on_match: F)
@@ -405,16 +431,49 @@ impl Metric<u32> for FlatByteMetric {
 struct FlatBytesLinearIndex {
     hashes: FlatByteHashes,
     indexed_ids: Vec<u32>,
+    /// Contiguous packed copy of hashes referenced by `indexed_ids` when `indexed_ids`
+    /// is not already the identity sequence `0..hashes.len()` (e.g. reference mode or
+    /// geometric invariance).
+    indexed_data: Option<Vec<u8>>,
 }
 
 impl FlatBytesLinearIndex {
+    fn build(hashes: FlatByteHashes, indexed_ids: &[u32]) -> Self {
+        let num_hashes = if hashes.stride == 0 {
+            0
+        } else {
+            hashes.data.len() / hashes.stride
+        };
+        let is_identity =
+            indexed_ids.len() == num_hashes && indexed_ids.iter().enumerate().all(|(i, &id)| id as usize == i);
+        let indexed_data = if is_identity {
+            None
+        } else {
+            let mut packed = Vec::with_capacity(indexed_ids.len().saturating_mul(hashes.stride));
+            for &id in indexed_ids {
+                packed.extend_from_slice(hashes.slice(id));
+            }
+            Some(packed)
+        };
+        Self {
+            hashes,
+            indexed_ids: indexed_ids.to_vec(),
+            indexed_data,
+        }
+    }
+
     fn find_into<F>(&self, query_id: u32, tolerance: u32, mut on_match: F)
     where
         F: FnMut(u32, u32),
     {
+        let stride = self.hashes.stride;
+        if stride == 0 {
+            return;
+        }
         let query = self.hashes.slice(query_id);
-        for &cand_id in &self.indexed_ids {
-            let dist = hamming_bitwise_fast(query, self.hashes.slice(cand_id));
+        let data = self.indexed_data.as_deref().unwrap_or(&self.hashes.data);
+        for (cand_hash, &cand_id) in data.chunks_exact(stride).zip(self.indexed_ids.iter()) {
+            let dist = hamming_bitwise_fast(query, cand_hash);
             if dist <= tolerance {
                 on_match(dist, cand_id);
             }
@@ -488,10 +547,7 @@ impl HashSearchIndex {
                 // Once tolerance >= 2*sqrt(bits) (4*sigma -> tol^2 >= 4*bits), a BK-tree visits
                 // virtually every node, so a direct contiguous scan avoids tree build + traversal cost.
                 if indexed_ids.len() < LINEAR_SCAN_THRESHOLD || tol_sq >= total_bits.saturating_mul(4) {
-                    Self::FlatBytesLinear(FlatBytesLinearIndex {
-                        hashes: flat,
-                        indexed_ids: indexed_ids.to_vec(),
-                    })
+                    Self::FlatBytesLinear(FlatBytesLinearIndex::build(flat, indexed_ids))
                 } else {
                     let metric = FlatByteMetric { hashes: Arc::new(flat) };
                     let mut tree = BKTree::new(metric);
@@ -626,11 +682,37 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_selection_prefers_flat64_for_medium_high_tolerance_and_mih64_for_large() {
+    fn adaptive_selection_prefers_flat64_when_random_probe_cost_dominates() {
         assert!(select_mih64_chunks(14, 500).is_none());
         assert!(select_mih64_chunks(16, 500).is_none());
-        assert!(select_mih64_chunks(14, 2500).is_some());
-        assert!(select_mih64_chunks(16, 2500).is_some());
+        assert!(select_mih64_chunks(14, 2500).is_none());
+        assert!(select_mih64_chunks(16, 2500).is_none());
+        assert!(select_mih64_chunks(4, 2500).is_some());
+        assert!(select_mih64_chunks(8, 2500).is_some());
+        assert!(select_mih64_chunks(11, 2500).is_some());
+        assert!(select_mih64_chunks(12, 2500).is_some());
+    }
+
+    #[test]
+    fn permute_bits_64_is_bijection_and_preserves_hamming_distance() {
+        let mut seen = 0u64;
+        for bit in 0..64u32 {
+            let mapped = permute_bits_64(1u64 << bit);
+            assert_eq!(mapped.count_ones(), 1);
+            assert_eq!(seen & mapped, 0, "collision at input bit {bit}");
+            seen |= mapped;
+        }
+        assert_eq!(seen, u64::MAX);
+
+        let mut rng = StdRng::seed_from_u64(12345);
+        for _ in 0..200 {
+            let a = rng.random::<u64>();
+            let b = rng.random::<u64>();
+            assert_eq!(
+                (a ^ b).count_ones(),
+                (permute_bits_64(a) ^ permute_bits_64(b)).count_ones()
+            );
+        }
     }
 
     #[test]

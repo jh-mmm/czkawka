@@ -34,6 +34,8 @@ use crate::{
 const NO_PARENT: u32 = u32::MAX;
 const NOT_IN_PARENTS: u32 = u32::MAX;
 const MAX_GLOBAL_EDGES: usize = 500_000;
+const MAX_LONG_IMAGE_WORK_DIM: u32 = 4096;
+const LOW_ENTROPY_LUMA_VARIANCE: f64 = 9.0; // stddev < 3.0 out of 255
 
 impl SimilarImages {
     pub fn new(params: SimilarImagesParameters) -> Self {
@@ -46,6 +48,7 @@ impl SimilarImages {
             images_to_check: Default::default(),
             image_hashes: Default::default(),
             primary_hashes: Default::default(),
+            primary_hash_by_path: Default::default(),
             group_hashes: Default::default(),
         }
     }
@@ -233,6 +236,73 @@ impl SimilarImages {
         hasher_config.to_hasher()
     }
 
+    /// Computes the bounding-box max dimension so that proportional resizing keeps the
+    /// short side at least `min_required` (capped by `MAX_LONG_IMAGE_WORK_DIM` to avoid OOM
+    /// on extreme aspect-ratio strips such as long screenshots).
+    fn work_max_dim_for_aspect(orig_w: u32, orig_h: u32, min_required: u32, base_max: u32) -> u32 {
+        let orig_min = orig_w.min(orig_h);
+        let orig_max = orig_w.max(orig_h);
+        if orig_min == 0 || orig_max <= base_max {
+            return base_max;
+        }
+        let target_min = min_required.min(orig_min);
+        let needed = (u64::from(orig_max) * u64::from(target_min))
+            .div_ceil(u64::from(orig_min))
+            .min(u64::from(MAX_LONG_IMAGE_WORK_DIM)) as u32;
+        needed.max(base_max)
+    }
+
+    fn is_samples_low_entropy(samples: &[u8], channels: usize) -> bool {
+        if channels == 0 || samples.len() < channels {
+            return true;
+        }
+        let pixel_count = samples.len() / channels;
+        // Odd stride avoids column aliasing on images whose width is a power of 2 / even.
+        let step = (pixel_count / 4096).max(1) | 1;
+        let mut count = 0u64;
+        let mut sum = 0u64;
+        let mut sum_sq = 0u64;
+        for px in samples.chunks_exact(channels).step_by(step) {
+            let luma = if let (Some(&r), Some(&g), Some(&b)) = (px.first(), px.get(1), px.get(2)) {
+                // Fast integer Rec.601 luma approximation: (77*R + 150*G + 29*B) >> 8
+                (77 * u64::from(r) + 150 * u64::from(g) + 29 * u64::from(b)) >> 8
+            } else if let Some(&y) = px.first() {
+                u64::from(y)
+            } else {
+                continue;
+            };
+            sum += luma;
+            sum_sq += luma * luma;
+            count += 1;
+        }
+        if count == 0 {
+            return true;
+        }
+        let mean = sum as f64 / count as f64;
+        let variance = (sum_sq as f64 / count as f64) - mean * mean;
+        variance < LOW_ENTROPY_LUMA_VARIANCE
+    }
+
+    fn is_image_low_entropy(image: &imagia::Image) -> bool {
+        if image.width() == 0 || image.height() == 0 {
+            return true;
+        }
+        if let Some(samples) = image.as_u8() {
+            let channels = match image.color() {
+                imagia::ColorType::Gray => Some(1),
+                imagia::ColorType::GrayAlpha => Some(2),
+                imagia::ColorType::Rgb => Some(3),
+                imagia::ColorType::Rgba => Some(4),
+                _ => None,
+            };
+            if let Some(ch) = channels {
+                return Self::is_samples_low_entropy(samples, ch);
+            }
+        }
+        let rgba = image.clone().into_rgba8();
+        Self::is_samples_low_entropy(&rgba, 4)
+    }
+
     fn collect_image_file_entry(
         &self,
         mut file_entry: ImagesEntry,
@@ -241,9 +311,10 @@ impl SimilarImages {
         // Decode directly to the working resolution used for hashing/geometric transforms
         // (preserving original_width/original_height) to avoid redundant intermediate Lanczos3
         // resamples and multi-hundred-MB full-res decodes on mobile.
-        let max_dim = (u32::from(self.params.hash_size) * 4).max(256);
+        let min_required = u32::from(self.params.hash_size) * 4;
+        let max_dim = min_required.max(256);
         let path_str = file_entry.path.to_string_lossy();
-        let loaded = load_image_from_path(
+        let mut loaded = load_image_from_path(
             &path_str,
             Some(ImgResizeOptions {
                 max_width: max_dim,
@@ -252,8 +323,34 @@ impl SimilarImages {
         )
         .or_else(|_| load_image_from_path(&path_str, None))?;
 
+        // For ultra-tall or ultra-wide images (e.g. 1080x10800 phone long screenshots), a square
+        // 256x256 thumbnail box shrinks the short side below the DCT input size (hash_size * 4).
+        // Retry with an aspect-aware bounding box so the short side is not undersampled.
+        let decoded_min = loaded.image.width().min(loaded.image.height());
+        let orig_min = loaded.original_width.min(loaded.original_height);
+        if decoded_min < min_required && orig_min > decoded_min {
+            let retry_max = Self::work_max_dim_for_aspect(
+                loaded.original_width,
+                loaded.original_height,
+                min_required,
+                max_dim,
+            );
+            if retry_max > max_dim
+                && let Ok(reloaded) = load_image_from_path(
+                    &path_str,
+                    Some(ImgResizeOptions {
+                        max_width: retry_max,
+                        max_height: retry_max,
+                    }),
+                )
+            {
+                loaded = reloaded;
+            }
+        }
+
         file_entry.width = loaded.original_width;
         file_entry.height = loaded.original_height;
+        file_entry.is_low_entropy = Self::is_image_low_entropy(&loaded.image);
 
         file_entry.hashes = self.compute_hashes_for_image(&loaded.image, hasher);
 
@@ -291,6 +388,8 @@ impl SimilarImages {
             }
             if record_primary && !recorded_primary {
                 self.primary_hashes.insert(hash.clone());
+                self.primary_hash_by_path
+                    .insert(entry_for_map.path.clone(), hash.clone());
                 recorded_primary = true;
             }
             let vec_entry = self.image_hashes.entry(hash).or_default();
@@ -318,7 +417,9 @@ impl SimilarImages {
 
         // When geometric invariance is enabled, shrink oversized fallback images once before
         // performing 3-7 flip/rotate copies. (Normal `thumbnail_file` loads are already <= work_dim.)
-        let work_dim = (u32::from(self.params.hash_size) * 4).max(256);
+        let min_dim = u32::from(self.params.hash_size) * 4;
+        let base_work_dim = min_dim.max(256);
+        let work_dim = Self::work_max_dim_for_aspect(image.width(), image.height(), min_dim, base_work_dim);
         let resized_storage;
         let working_image = if self.params.geometric_invariance != GeometricInvariance::Off
             && (image.width() > work_dim || image.height() > work_dim)
@@ -382,6 +483,39 @@ impl SimilarImages {
         ones <= edge || ones >= total_bits.saturating_sub(edge)
     }
 
+    fn is_entry_low_entropy_for_tolerance(hash: &ImHash, entries: &[ImagesEntry], tolerance: u32) -> bool {
+        if Self::is_hash_low_entropy_for_tolerance(hash, tolerance) {
+            return true;
+        }
+        let total_bits = hash.len().saturating_mul(8);
+        if total_bits < 64 {
+            return false;
+        }
+        let min_tol = (total_bits / 16) as u32; // 4 for 64-bit (Medium preset)
+        tolerance >= min_tol && !entries.is_empty() && entries.iter().all(|e| e.is_low_entropy)
+    }
+
+    fn insert_group_hash(&mut self, path: &std::path::Path, hash: &ImHash) {
+        let is_true_primary = if let Some(own_primary) = self.primary_hash_by_path.get(path) {
+            own_primary == hash
+        } else {
+            self.primary_hashes.is_empty() || self.primary_hashes.contains(hash)
+        };
+        let slot = self.group_hashes.entry(path.to_path_buf()).or_default();
+        if is_true_primary {
+            if let Some(pos) = slot.iter().position(|h| h == hash) {
+                if pos != 0 {
+                    let existing = slot.remove(pos);
+                    slot.insert(0, existing);
+                }
+            } else {
+                slot.insert(0, hash.clone());
+            }
+        } else if !slot.contains(hash) {
+            slot.push(hash.clone());
+        }
+    }
+
     // Split hash IDs into base query IDs, indexed target IDs, and multi-image parent flags.
     #[fun_time(message = "split_hashes", level = "debug")]
     fn split_hashes_by_id(
@@ -404,7 +538,8 @@ impl SimilarImages {
             for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
                 let id = idx as u32;
                 let hash = &hashes_by_id[idx];
-                let skip_fuzzy = tolerance > 0 && Self::is_hash_low_entropy_for_tolerance(hash, tolerance);
+                let skip_fuzzy =
+                    tolerance > 0 && Self::is_entry_low_entropy_for_tolerance(hash, vec_file_entry, tolerance);
                 let is_primary = !filter_by_primary || self.primary_hashes.contains(hash);
 
                 let mut has_ref = false;
@@ -441,7 +576,8 @@ impl SimilarImages {
             for (idx, vec_file_entry) in entries_by_id.iter().enumerate() {
                 let id = idx as u32;
                 let hash = &hashes_by_id[idx];
-                let skip_fuzzy = tolerance > 0 && Self::is_hash_low_entropy_for_tolerance(hash, tolerance);
+                let skip_fuzzy =
+                    tolerance > 0 && Self::is_entry_low_entropy_for_tolerance(hash, vec_file_entry, tolerance);
                 let is_primary = !filter_by_primary || self.primary_hashes.contains(hash);
 
                 if vec_file_entry.len() >= 2
@@ -595,11 +731,12 @@ impl SimilarImages {
         let mut global_results: Vec<(u32, Vec<(u32, u32)>)> = Vec::new();
         let mut global_edge_count = 0usize;
         let allow_multi_merge = !self.common_data.use_reference_folders;
+        let filter_by_primary = !self.primary_hashes.is_empty();
 
         // Collect edges globally (up to MAX_GLOBAL_EDGES) so parent assignment depends on true
         // global minimum distance rather than chunk boundaries.
         for chunk in base_ids.chunks(1000) {
-            let chunk_out: Vec<(u32, Vec<(u32, u32)>, Vec<(u32, u32, u32)>)> = chunk
+            let chunk_out: Vec<(u32, Vec<(u32, u32)>, Vec<(u32, u32, u32)>, Vec<(u32, u32, u32)>)> = chunk
                 .into_par_iter()
                 .map_init(
                     || search_index.new_scratch(),
@@ -610,8 +747,13 @@ impl SimilarImages {
                             return None;
                         }
                         let query_is_multi = is_multi_image.get(query_id as usize).copied().unwrap_or(false);
+                        let query_is_indexed = !filter_by_primary
+                            || hashes_by_id
+                                .get(query_id as usize)
+                                .is_some_and(|h| self.primary_hashes.contains(h));
                         let mut found_items: Vec<(u32, u32)> = Vec::new();
                         let mut local_multi_edges: Vec<(u32, u32, u32)> = Vec::new();
+                        let mut local_reverse_multi_edges: Vec<(u32, u32, u32)> = Vec::new();
 
                         search_index.find_into(query_id, tolerance, scratch, |similarity, compared_id| {
                             let compared_idx = compared_id as usize;
@@ -619,13 +761,31 @@ impl SimilarImages {
                                 return;
                             }
                             if is_multi_image.get(compared_idx).copied().unwrap_or(false) {
-                                if allow_multi_merge && query_is_multi {
-                                    let (lo, hi) = if query_id < compared_id {
-                                        (query_id, compared_id)
-                                    } else {
-                                        (compared_id, query_id)
-                                    };
-                                    local_multi_edges.push((similarity, lo, hi));
+                                if allow_multi_merge {
+                                    if query_is_multi {
+                                        let (lo, hi) = if query_id < compared_id {
+                                            (query_id, compared_id)
+                                        } else {
+                                            (compared_id, query_id)
+                                        };
+                                        local_multi_edges.push((similarity, lo, hi));
+                                    } else if !query_is_indexed {
+                                        // Under geometric invariance, non-primary query hashes are not
+                                        // in the search index, so the multi-image group cannot see this
+                                        // edge from its own query. Emit a reverse edge so the group
+                                        // absorbs this single image instead of dropping the match.
+                                        let can_attach = parent_children_count
+                                            .get(query_id as usize)
+                                            .copied()
+                                            .unwrap_or(NOT_IN_PARENTS)
+                                            == NOT_IN_PARENTS
+                                            && child_of
+                                                .get(query_id as usize)
+                                                .is_none_or(|&(p, s)| p == NO_PARENT || similarity < s);
+                                        if can_attach {
+                                            local_reverse_multi_edges.push((compared_id, similarity, query_id));
+                                        }
+                                    }
                                 }
                                 return;
                             }
@@ -646,13 +806,14 @@ impl SimilarImages {
                             found_items.push((similarity, compared_id));
                         });
 
-                        if found_items.is_empty() && local_multi_edges.is_empty() {
+                        if found_items.is_empty() && local_multi_edges.is_empty() && local_reverse_multi_edges.is_empty()
+                        {
                             return Some(None);
                         }
 
                         // Sort deterministically by (similarity, compared_id)
                         found_items.sort_unstable();
-                        Some(Some((query_id, found_items, local_multi_edges)))
+                        Some(Some((query_id, found_items, local_multi_edges, local_reverse_multi_edges)))
                     },
                 )
                 .while_some()
@@ -664,9 +825,15 @@ impl SimilarImages {
                 return WorkContinueStatus::Stop;
             }
 
-            for (query_id, found_items, local_multi_edges) in chunk_out {
+            for (query_id, found_items, local_multi_edges, local_reverse_multi_edges) in chunk_out {
                 if !local_multi_edges.is_empty() {
                     multi_merge_edges.extend(local_multi_edges);
+                }
+                if !local_reverse_multi_edges.is_empty() {
+                    global_edge_count = global_edge_count.saturating_add(local_reverse_multi_edges.len());
+                    for (parent_multi_id, sim, child_query_id) in local_reverse_multi_edges {
+                        global_results.push((parent_multi_id, vec![(sim, child_query_id)]));
+                    }
                 }
                 if !found_items.is_empty() {
                     global_edge_count = global_edge_count.saturating_add(found_items.len());
@@ -706,24 +873,45 @@ impl SimilarImages {
 
         progress_handler.join_thread();
 
-        // Retain hashes (with primary orientation at index 0) only for entries in surviving groups.
-        for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
-            let is_active_parent = (child_count != NOT_IN_PARENTS && child_count > 0) || is_multi;
-            let is_active_child = child_of.get(id).is_some_and(|&(p, _)| p != NO_PARENT);
-            if !is_active_parent && !is_active_child {
-                continue;
+        // Retain hashes (with each image's true primary orientation at index 0) for entries in
+        // surviving groups. When geometric invariance is enabled, retain ALL valid orientation
+        // hashes for every surviving path — not just active parent/child IDs — so overlap merging
+        // and anchor-based distance recomputation can always find the inverse transform hash.
+        if self.params.geometric_invariance == GeometricInvariance::Off {
+            for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
+                let is_active_parent = (child_count != NOT_IN_PARENTS && child_count > 0) || is_multi;
+                let is_active_child = child_of.get(id).is_some_and(|&(p, _)| p != NO_PARENT);
+                if !is_active_parent && !is_active_child {
+                    continue;
+                }
+                let Some(hash) = hashes_by_id.get(id) else {
+                    continue;
+                };
+                if let Some(entries) = entries_by_id.get(id) {
+                    for fe in entries {
+                        self.insert_group_hash(&fe.path, hash);
+                    }
+                }
             }
-            let hash = &hashes_by_id[id];
-            let is_primary = self.primary_hashes.is_empty() || self.primary_hashes.contains(hash);
-            if let Some(entries) = entries_by_id.get(id) {
-                for fe in entries {
-                    let slot = self.group_hashes.entry(fe.path.clone()).or_default();
-                    if is_primary {
-                        if !slot.contains(hash) {
-                            slot.insert(0, hash.clone());
+        } else {
+            let mut active_paths: HashSet<PathBuf> = HashSet::new();
+            for (id, (&child_count, &is_multi)) in parent_children_count.iter().zip(is_multi_image.iter()).enumerate() {
+                let is_active_parent = (child_count != NOT_IN_PARENTS && child_count > 0) || is_multi;
+                let is_active_child = child_of.get(id).is_some_and(|&(p, _)| p != NO_PARENT);
+                if (is_active_parent || is_active_child)
+                    && let Some(entries) = entries_by_id.get(id)
+                {
+                    for fe in entries {
+                        active_paths.insert(fe.path.clone());
+                    }
+                }
+            }
+            if !active_paths.is_empty() {
+                for (hash, entries) in hashes_by_id.iter().zip(entries_by_id.iter()) {
+                    for fe in entries {
+                        if active_paths.contains(&fe.path) {
+                            self.insert_group_hash(&fe.path, hash);
                         }
-                    } else if !slot.contains(hash) {
-                        slot.push(hash.clone());
                     }
                 }
             }
@@ -867,20 +1055,37 @@ impl SimilarImages {
         // Checking entries with tolerance 0 is really easy and fast, because only entries with same hashes need to be checked
         self.group_hashes.clear();
         if tolerance == 0 {
-            for (hash, vec_file_entry) in all_hashed_images {
-                if vec_file_entry.len() >= 2 {
-                    let is_primary = self.primary_hashes.is_empty() || self.primary_hashes.contains(&hash);
-                    for fe in &vec_file_entry {
-                        let slot = self.group_hashes.entry(fe.path.clone()).or_default();
-                        if is_primary {
-                            if !slot.contains(&hash) {
-                                slot.insert(0, hash.clone());
-                            }
-                        } else if !slot.contains(&hash) {
-                            slot.push(hash.clone());
+            if self.params.geometric_invariance == GeometricInvariance::Off {
+                for (hash, vec_file_entry) in all_hashed_images {
+                    if vec_file_entry.len() >= 2 {
+                        for fe in &vec_file_entry {
+                            self.insert_group_hash(&fe.path, &hash);
+                        }
+                        collected_similar_images.push(vec_file_entry);
+                    }
+                }
+            } else {
+                let mut active_paths: HashSet<PathBuf> = HashSet::new();
+                for vec_file_entry in all_hashed_images.values() {
+                    if vec_file_entry.len() >= 2 {
+                        for fe in vec_file_entry {
+                            active_paths.insert(fe.path.clone());
                         }
                     }
-                    collected_similar_images.push(vec_file_entry);
+                }
+                if !active_paths.is_empty() {
+                    for (hash, vec_file_entry) in &all_hashed_images {
+                        for fe in vec_file_entry {
+                            if active_paths.contains(&fe.path) {
+                                self.insert_group_hash(&fe.path, hash);
+                            }
+                        }
+                    }
+                }
+                for (_hash, vec_file_entry) in all_hashed_images {
+                    if vec_file_entry.len() >= 2 {
+                        collected_similar_images.push(vec_file_entry);
+                    }
                 }
             }
         } else {
@@ -928,6 +1133,7 @@ impl SimilarImages {
         // Clean unused data to save ram
         self.image_hashes = Default::default();
         self.primary_hashes = Default::default();
+        self.primary_hash_by_path = Default::default();
         self.images_to_check = Default::default();
 
         WorkContinueStatus::Continue
@@ -1029,11 +1235,7 @@ impl SimilarImages {
         // fall back to unconstrained DSU merge.
         let use_hash_constraint = !self.group_hashes.is_empty();
         let tolerance = self.get_params().max_difference;
-        let max_merge_dist = if tolerance == 0 {
-            0
-        } else {
-            tolerance.saturating_add(tolerance / 2)
-        };
+        let max_merge_dist = tolerance;
 
         let dist_between = |a_id: usize, b_id: usize| -> Option<u32> {
             let a_hashes = self.group_hashes.get(&entries_by_id[a_id].path)?;
@@ -1161,10 +1363,18 @@ impl SimilarImages {
     #[fun_time(message = "remove_multiple_records_from_reference_folders", level = "debug")]
     fn remove_multiple_records_from_reference_folders(&mut self) {
         if self.common_data.use_reference_folders {
-            self.similar_referenced_vectors = self
-                .common_data
-                .directories
-                .filter_reference_folders(mem::take(&mut self.similar_vectors));
+            self.similar_referenced_vectors = self.common_data.directories.filter_reference_folders_by(
+                mem::take(&mut self.similar_vectors),
+                |a, b| {
+                    let res_a = u64::from(a.width) * u64::from(a.height);
+                    let res_b = u64::from(b.width) * u64::from(b.height);
+                    a.difference
+                        .cmp(&b.difference)
+                        .then_with(|| res_b.cmp(&res_a))
+                        .then_with(|| b.size.cmp(&a.size))
+                        .then_with(|| a.path.cmp(&b.path))
+                },
+            );
         }
     }
 
@@ -1304,12 +1514,8 @@ pub fn get_string_from_similarity(similarity: u32, hash_size: u8) -> String {
         flc!("core_similarity_small")
     } else if similarity <= SIMILAR_VALUES[index_preset][4] {
         flc!("core_similarity_very_small")
-    } else if similarity <= SIMILAR_VALUES[index_preset][5] {
-        flc!("core_similarity_minimal")
     } else {
-        panic!(
-            "Invalid similarity value {similarity} for hash size {hash_size} (index {index_preset}) (caller is responsible for validating this)"
-        );
+        flc!("core_similarity_minimal")
     }
 }
 
@@ -1902,6 +2108,207 @@ mod tests {
     }
 
     #[test]
+    fn test_get_string_from_similarity_does_not_panic_above_preset_max() {
+        for hash_size in [8u8, 16, 32, 64] {
+            let max_val = return_similarity_from_similarity_preset(SimilarityPreset::Minimal, hash_size);
+            let at_max = get_string_from_similarity(max_val, hash_size);
+            let above_max = get_string_from_similarity(max_val.saturating_add(16), hash_size);
+            assert_eq!(above_max, at_max);
+        }
+    }
+
+    #[test]
+    fn test_merge_overlapping_groups_keeps_difference_within_tolerance() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 4;
+        parameters.geometric_invariance = GeometricInvariance::MirrorFlipRotate90;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        let h_a = vec![0b0000_0000, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00];
+        let h_b = vec![0b0000_0111, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00]; // d(A,B)=3
+        let h_c = vec![0b0011_1111, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0x00]; // d(B,C)=3, d(A,C)=6 > 4
+
+        let fe_a = create_random_file_entry(h_a.clone(), "a.jpg");
+        let fe_b = create_random_file_entry(h_b.clone(), "b.jpg");
+        let fe_c = create_random_file_entry(h_c.clone(), "c.jpg");
+
+        similar_images.group_hashes.insert(PathBuf::from("a.jpg"), vec![h_a]);
+        similar_images.group_hashes.insert(PathBuf::from("b.jpg"), vec![h_b]);
+        similar_images.group_hashes.insert(PathBuf::from("c.jpg"), vec![h_c]);
+
+        similar_images.similar_vectors = vec![vec![fe_a, fe_b.clone()], vec![fe_b, fe_c]];
+        similar_images.merge_overlapping_groups();
+
+        for group in similar_images.get_similar_images() {
+            for entry in group {
+                assert!(
+                    entry.difference <= 4,
+                    "merged difference {} exceeded tolerance 4",
+                    entry.difference
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_geometric_group_hashes_retains_inactive_orientations_and_true_primary() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 2;
+        parameters.geometric_invariance = GeometricInvariance::MirrorFlipRotate90;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        let h_a0 = vec![0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80];
+        let h_a_rot = vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22];
+        let h_b0 = vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22]; // equals h_a_rot
+        let h_b_inv = vec![0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x81]; // dist 1 from h_a0 (inactive)
+        let h_c0 = vec![0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x82]; // dist 1 from h_a0, dist 2 from h_b_inv
+
+        let mut e_a = create_random_file_entry(vec![], "a.jpg");
+        e_a.hashes = vec![h_a0.clone(), h_a_rot];
+        let mut e_b = create_random_file_entry(vec![], "b.jpg");
+        e_b.hashes = vec![h_b0.clone(), h_b_inv.clone()];
+        let mut e_c = create_random_file_entry(vec![], "c.jpg");
+        e_c.hashes = vec![h_c0.clone()];
+
+        similar_images.add_hashes_to_map(e_a);
+        similar_images.add_hashes_to_map(e_b);
+        similar_images.add_hashes_to_map(e_c);
+
+        similar_images.find_similar_hashes(&Arc::default(), None);
+
+        let a_hashes = similar_images
+            .group_hashes
+            .get(Path::new("a.jpg"))
+            .expect("a.jpg hashes retained");
+        let b_hashes = similar_images
+            .group_hashes
+            .get(Path::new("b.jpg"))
+            .expect("b.jpg hashes retained");
+        assert_eq!(a_hashes.first(), Some(&h_a0), "a.jpg true primary must be at index 0");
+        assert_eq!(b_hashes.first(), Some(&h_b0), "b.jpg true primary must be at index 0");
+        assert!(
+            b_hashes.contains(&h_b_inv),
+            "inactive orientation hash h_b_inv must be retained for anchor recomputation"
+        );
+
+        let anchor_b = create_random_file_entry(vec![], "b.jpg");
+        let mut others = vec![create_random_file_entry(vec![], "c.jpg")];
+        similar_images.recompute_difference_from_anchor(&anchor_b, &mut others);
+        assert_eq!(
+            others[0].difference, 2,
+            "recompute from b.jpg must use retained h_b_inv to match h_c0"
+        );
+    }
+
+    #[test]
+    fn test_geometric_single_non_primary_hash_matches_multi_image_group() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 2;
+        parameters.geometric_invariance = GeometricInvariance::MirrorFlipRotate90;
+        let mut similar_images = SimilarImages::new(parameters);
+
+        let h_g0 = vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x80];
+        let h_g1_rot = vec![0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10];
+        let h_g2_rot = vec![0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+        let h_x0 = vec![0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22];
+        let h_x_rot = vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x81]; // dist 1 from h_g0
+
+        let mut g1 = create_random_file_entry(vec![], "g1.jpg");
+        g1.hashes = vec![h_g0.clone(), h_g1_rot];
+        let mut g2 = create_random_file_entry(vec![], "g2.jpg");
+        g2.hashes = vec![h_g0, h_g2_rot];
+        let mut x = create_random_file_entry(vec![], "x.jpg");
+        x.hashes = vec![h_x0, h_x_rot];
+
+        similar_images.add_hashes_to_map(g1);
+        similar_images.add_hashes_to_map(g2);
+        similar_images.add_hashes_to_map(x);
+
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        let groups = similar_images.get_similar_images();
+        SimilarImages::verify_duplicated_items(groups);
+        assert_eq!(groups.len(), 1, "single image X must join multi-image group G");
+        assert_eq!(groups[0].len(), 3);
+    }
+
+    #[test]
+    fn test_is_samples_low_entropy_detects_noisy_flat_and_keeps_textured() {
+        // Noisy dark image (values 0..=4) -> low entropy even when Median+DCT hash is balanced.
+        let noisy_dark: Vec<u8> = (0..(64 * 64 * 3))
+            .map(|i| ((i * 37) % 5) as u8)
+            .collect();
+        assert!(SimilarImages::is_samples_low_entropy(&noisy_dark, 3));
+
+        // Dark-mode screenshot with a small fraction of white text pixels -> NOT low entropy.
+        let mut dark_with_text = vec![18u8; 64 * 64];
+        for px in dark_with_text.iter_mut().take(120) {
+            *px = 235;
+        }
+        assert!(!SimilarImages::is_samples_low_entropy(&dark_with_text, 1));
+
+        // Entry-level low-entropy flag blocks fuzzy match at Medium+ even with balanced popcount.
+        let balanced1 = vec![0xAAu8; 8]; // popcount = 32
+        let balanced2 = vec![0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAB]; // popcount = 33, dist = 1
+        let mut e1 = create_random_file_entry(balanced1.clone(), "nd1.jpg");
+        e1.is_low_entropy = true;
+        let mut e2 = create_random_file_entry(balanced2, "nd2.jpg");
+        e2.is_low_entropy = true;
+        assert!(SimilarImages::is_entry_low_entropy_for_tolerance(&balanced1, &[e1.clone()], 4));
+        assert!(!SimilarImages::is_entry_low_entropy_for_tolerance(&balanced1, &[e1.clone()], 2));
+
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 4;
+        let mut similar_images = SimilarImages::new(parameters);
+        add_hashes(&mut similar_images.image_hashes, vec![e1, e2]);
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        assert!(similar_images.get_similar_images().is_empty());
+    }
+
+    #[test]
+    fn test_work_max_dim_for_aspect_preserves_short_side_on_long_screenshots() {
+        assert_eq!(SimilarImages::work_max_dim_for_aspect(4000, 3000, 32, 256), 256);
+        assert_eq!(SimilarImages::work_max_dim_for_aspect(1080, 10800, 32, 256), 320);
+        assert_eq!(SimilarImages::work_max_dim_for_aspect(1080, 10800, 64, 256), 640);
+        assert_eq!(SimilarImages::work_max_dim_for_aspect(1080, 10800, 128, 256), 1280);
+        assert_eq!(SimilarImages::work_max_dim_for_aspect(1, 100_000, 64, 256), 4096);
+    }
+
+    #[test]
+    fn test_reference_selection_prefers_closest_then_highest_resolution() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 4;
+        let mut similar_images = SimilarImages::new(parameters);
+        similar_images.set_use_reference_folders(true);
+        similar_images.common_data.directories.reference_directories = vec![PathBuf::from("/ref/")];
+
+        let mut r_low = create_random_file_entry(vec![], "/ref/low.jpg");
+        r_low.width = 800;
+        r_low.height = 600;
+        r_low.size = 100;
+        r_low.difference = 0;
+
+        let mut r_high = create_random_file_entry(vec![], "/ref/high.jpg");
+        r_high.width = 4000;
+        r_high.height = 3000;
+        r_high.size = 100;
+        r_high.difference = 0;
+
+        let mut r_far = create_random_file_entry(vec![], "/ref/far.jpg");
+        r_far.width = 8000;
+        r_far.height = 6000;
+        r_far.size = 9999;
+        r_far.difference = 3;
+
+        let dup = create_random_file_entry(vec![], "/other/dup.jpg");
+        similar_images.similar_vectors = vec![vec![r_far, r_low, dup, r_high]];
+        similar_images.remove_multiple_records_from_reference_folders();
+
+        let res = similar_images.get_similar_images_referenced();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].0.path, PathBuf::from("/ref/high.jpg"));
+    }
+
+    #[test]
     fn test_simple_normal_one_group() {
         for _ in 0..100 {
             let mut parameters = get_default_parameters();
@@ -2386,6 +2793,7 @@ mod tests {
             modified_date: 0,
             hashes: vec![hash],
             difference: 0,
+            is_low_entropy: false,
             hash_signature: 0,
         }
     }

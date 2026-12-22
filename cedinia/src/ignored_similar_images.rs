@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -206,30 +206,45 @@ fn member_changed_from_stored(stored: &IgnoredImageMember, scanned: &IgnoredImag
         && stored.hash_signature != scanned.hash_signature
 }
 
+fn canonical_path_key(path: &str, cache: &mut HashMap<String, String>) -> String {
+    if let Some(cached) = cache.get(path) {
+        return cached.clone();
+    }
+    let resolved = std::fs::canonicalize(Path::new(path))
+        .map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
+    cache.insert(path.to_string(), resolved.clone());
+    resolved
+}
+
 fn groups_match_unchanged(
+    stored_keys: &HashMap<String, usize>,
     stored: &IgnoredSimilarGroup,
-    scan_members: &[IgnoredImageMember],
+    scan_by_key: &HashMap<String, &IgnoredImageMember>,
     scan_hash_config: &str,
 ) -> bool {
-    if stored.members.len() != scan_members.len() {
+    if stored_keys.len() != scan_by_key.len() || stored.members.len() != scan_by_key.len() {
         return false;
     }
     let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
 
-    stored.members.iter().zip(scan_members.iter()).all(|(s, c)| {
-        s.path == c.path && !member_changed_from_stored(s, c, same_hash_config)
+    scan_by_key.iter().all(|(key, scanned)| {
+        stored_keys
+            .get(key)
+            .and_then(|&mi| stored.members.get(mi))
+            .is_some_and(|s| !member_changed_from_stored(s, scanned, same_hash_config))
     })
 }
 
 fn overlapping_member_changed(
+    stored_keys: &HashMap<String, usize>,
     stored: &IgnoredSimilarGroup,
-    scan_members: &[IgnoredImageMember],
+    scan_by_key: &HashMap<String, &IgnoredImageMember>,
     scan_hash_config: &str,
 ) -> bool {
     let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
-    for s in &stored.members {
-        if let Some(c) = scan_members.iter().find(|c| c.path == s.path)
-            && member_changed_from_stored(s, c, same_hash_config)
+    for (key, scanned) in scan_by_key {
+        if let Some(s) = stored_keys.get(key).and_then(|&mi| stored.members.get(mi))
+            && member_changed_from_stored(s, scanned, same_hash_config)
         {
             return true;
         }
@@ -238,26 +253,35 @@ fn overlapping_member_changed(
 }
 
 fn scan_is_unchanged_subset_of_stored(
+    stored_keys: &HashMap<String, usize>,
     stored: &IgnoredSimilarGroup,
-    scan_members: &[IgnoredImageMember],
+    scan_by_key: &HashMap<String, &IgnoredImageMember>,
     scan_hash_config: &str,
 ) -> bool {
     let same_hash_config = hash_configs_compatible(&stored.hash_config, scan_hash_config);
-    scan_members.iter().all(|c| {
-        stored
-            .members
-            .iter()
-            .find(|s| s.path == c.path)
-            .is_some_and(|s| !member_changed_from_stored(s, c, same_hash_config))
+    scan_by_key.iter().all(|(key, scanned)| {
+        stored_keys
+            .get(key)
+            .and_then(|&mi| stored.members.get(mi))
+            .is_some_and(|s| !member_changed_from_stored(s, scanned, same_hash_config))
     })
 }
 
-fn member_in_scanned_dirs(member: &IgnoredImageMember, scanned_dirs: &[PathBuf]) -> bool {
+fn member_in_scanned_dirs(
+    member: &IgnoredImageMember,
+    scanned_dirs: &[PathBuf],
+    canon_cache: &mut HashMap<String, String>,
+) -> bool {
     if scanned_dirs.is_empty() {
         return true;
     }
     let member_path = Path::new(&member.path);
-    scanned_dirs.iter().any(|dir| member_path.starts_with(dir))
+    if scanned_dirs.iter().any(|dir| member_path.starts_with(dir)) {
+        return true;
+    }
+    let canon_key = canonical_path_key(&member.path, canon_cache);
+    let canon_path = Path::new(&canon_key);
+    scanned_dirs.iter().any(|dir| canon_path.starts_with(dir))
 }
 
 /// Filters out previously ignored similar-image groups that have not changed,
@@ -286,6 +310,7 @@ pub fn filter_and_update_ignored_groups(
         }
     }
 
+    let mut canon_cache: HashMap<String, String> = HashMap::new();
     let mut indices_to_remove: HashSet<usize> = HashSet::new();
     let mut store_dirty = false;
 
@@ -300,35 +325,66 @@ pub fn filter_and_update_ignored_groups(
         let any_in_scope_changed = record
             .members
             .iter()
-            .any(|m| member_in_scanned_dirs(m, &effective_dirs) && is_stored_member_changed_on_disk(m));
+            .any(|m| member_in_scanned_dirs(m, &effective_dirs, &mut canon_cache) && is_stored_member_changed_on_disk(m));
         if any_in_scope_changed {
             indices_to_remove.insert(idx);
         }
     }
 
-    let mut kept_groups = Vec::with_capacity(groups.len());
+    // Build canonical path -> member-index maps and an inverted path -> record-indices table so
+    // matching runs in O((scanned + ignored) * group_size) instead of scanning every ignored group
+    // for every scanned group.
+    let mut record_key_maps: Vec<HashMap<String, usize>> = vec![HashMap::new(); store.groups.len()];
+    let mut path_to_records: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, record) in store.groups.iter().enumerate() {
+        if indices_to_remove.contains(&idx) {
+            continue;
+        }
+        let Some(key_map) = record_key_maps.get_mut(idx) else {
+            continue;
+        };
+        key_map.reserve(record.members.len());
+        for (mi, member) in record.members.iter().enumerate() {
+            let key = canonical_path_key(&member.path, &mut canon_cache);
+            if key_map.insert(key.clone(), mi).is_none() {
+                path_to_records.entry(key).or_default().push(idx);
+            }
+        }
+    }
 
-    // 2. Match scanned groups against remaining valid ignored records.
+    let mut kept_groups = Vec::with_capacity(groups.len());
+    let mut candidate_indices: Vec<usize> = Vec::new();
+
+    // 2. Match scanned groups against remaining valid ignored records via the inverted index.
     for (ref_img, dup_imgs) in groups {
         let scan_members = members_from_scan_group(ref_img.as_ref(), &dup_imgs);
-        let scan_paths: HashSet<&str> = scan_members.iter().map(|m| m.path.as_str()).collect();
+        let mut scan_by_key: HashMap<String, &IgnoredImageMember> = HashMap::with_capacity(scan_members.len());
+        candidate_indices.clear();
+        for m in &scan_members {
+            let key = canonical_path_key(&m.path, &mut canon_cache);
+            if let Some(records) = path_to_records.get(&key) {
+                candidate_indices.extend_from_slice(records);
+            }
+            scan_by_key.insert(key, m);
+        }
+        candidate_indices.sort_unstable();
+        candidate_indices.dedup();
 
         let mut matched_idx: Option<usize> = None;
         let mut hidden_by_superset = false;
-        for (idx, record) in store.groups.iter().enumerate() {
+        for &idx in &candidate_indices {
             if indices_to_remove.contains(&idx) {
                 continue;
             }
-            let overlaps = record.members.iter().any(|m| scan_paths.contains(m.path.as_str()));
-            if !overlaps {
+            let (Some(record), Some(stored_keys)) = (store.groups.get(idx), record_key_maps.get(idx)) else {
                 continue;
-            }
-            if groups_match_unchanged(record, &scan_members, hash_config) {
+            };
+            if groups_match_unchanged(stored_keys, record, &scan_by_key, hash_config) {
                 matched_idx = Some(idx);
-            } else if overlapping_member_changed(record, &scan_members, hash_config) {
+            } else if overlapping_member_changed(stored_keys, record, &scan_by_key, hash_config) {
                 // An actual file's metadata or hash changed -> cancel ignore so it reappears.
                 indices_to_remove.insert(idx);
-            } else if scan_is_unchanged_subset_of_stored(record, &scan_members, hash_config) {
+            } else if scan_is_unchanged_subset_of_stored(stored_keys, record, &scan_by_key, hash_config) {
                 // Sub-group of an unchanged ignored group (e.g. tighter tolerance or subfolder scan):
                 // keep it hidden without erasing the full stored ignore record.
                 hidden_by_superset = true;
@@ -378,12 +434,18 @@ pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) 
     if members.len() < 2 {
         return load_store_unlocked().groups.len();
     }
-    let new_paths: HashSet<&str> = members.iter().map(|m| m.path.as_str()).collect();
+    let mut canon_cache: HashMap<String, String> = HashMap::new();
+    let new_paths: HashSet<String> = members
+        .iter()
+        .map(|m| canonical_path_key(&m.path, &mut canon_cache))
+        .collect();
     let mut store = load_store_unlocked();
     // Replace any older overlapping ignored group to keep the store clean.
-    store
-        .groups
-        .retain(|g| !g.members.iter().any(|m| new_paths.contains(m.path.as_str())));
+    store.groups.retain(|g| {
+        !g.members
+            .iter()
+            .any(|m| new_paths.contains(&canonical_path_key(&m.path, &mut canon_cache)))
+    });
     store.groups.push(IgnoredSimilarGroup { members, hash_config });
     save_store_unlocked(&store);
     store.groups.len()
@@ -391,11 +453,18 @@ pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) 
 
 pub fn remove_ignored_group_by_paths(paths: &HashSet<String>) -> usize {
     let _guard = STORE_LOCK.lock();
+    let mut canon_cache: HashMap<String, String> = HashMap::new();
+    let target_keys: HashSet<String> = paths
+        .iter()
+        .map(|p| canonical_path_key(p, &mut canon_cache))
+        .collect();
     let mut store = load_store_unlocked();
     let before = store.groups.len();
-    store
-        .groups
-        .retain(|g| !g.members.iter().any(|m| paths.contains(&m.path)));
+    store.groups.retain(|g| {
+        !g.members
+            .iter()
+            .any(|m| target_keys.contains(&canonical_path_key(&m.path, &mut canon_cache)))
+    });
     if store.groups.len() != before {
         save_store_unlocked(&store);
     }
@@ -752,4 +821,90 @@ pub fn wire_ignore_similar_group(app: &MainWindow) {
             win.global::<AppState>().set_ignore_undo_visible(false);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_member(path: &str, size: u64, modified_date: u64, hash_signature: u64) -> IgnoredImageMember {
+        IgnoredImageMember {
+            path: path.to_string(),
+            size,
+            modified_date,
+            hash_signature,
+        }
+    }
+
+    fn key_map_for(group: &IgnoredSimilarGroup, cache: &mut HashMap<String, String>) -> HashMap<String, usize> {
+        let mut map = HashMap::new();
+        for (idx, m) in group.members.iter().enumerate() {
+            map.insert(canonical_path_key(&m.path, cache), idx);
+        }
+        map
+    }
+
+    #[test]
+    fn match_helpers_handle_exact_subset_and_changed_members() {
+        let mut cache = HashMap::new();
+        let stored = IgnoredSimilarGroup {
+            members: vec![
+                mk_member("/virtual/a.jpg", 100, 10, 1),
+                mk_member("/virtual/b.jpg", 200, 20, 2),
+                mk_member("/virtual/c.jpg", 300, 30, 3),
+            ],
+            hash_config: "cfg_v1".to_string(),
+        };
+        let keys = key_map_for(&stored, &mut cache);
+
+        let same_members = stored.members.clone();
+        let same_map: HashMap<String, &IgnoredImageMember> = same_members
+            .iter()
+            .map(|m| (canonical_path_key(&m.path, &mut cache), m))
+            .collect();
+        assert!(groups_match_unchanged(&keys, &stored, &same_map, "cfg_v1"));
+        assert!(!overlapping_member_changed(&keys, &stored, &same_map, "cfg_v1"));
+
+        let subset_members = vec![
+            mk_member("/virtual/a.jpg", 100, 10, 1),
+            mk_member("/virtual/b.jpg", 200, 20, 2),
+        ];
+        let subset_map: HashMap<String, &IgnoredImageMember> = subset_members
+            .iter()
+            .map(|m| (canonical_path_key(&m.path, &mut cache), m))
+            .collect();
+        assert!(!groups_match_unchanged(&keys, &stored, &subset_map, "cfg_v1"));
+        assert!(scan_is_unchanged_subset_of_stored(&keys, &stored, &subset_map, "cfg_v1"));
+
+        let changed_members = vec![
+            mk_member("/virtual/a.jpg", 100, 10, 999),
+            mk_member("/virtual/b.jpg", 200, 20, 2),
+        ];
+        let changed_map: HashMap<String, &IgnoredImageMember> = changed_members
+            .iter()
+            .map(|m| (canonical_path_key(&m.path, &mut cache), m))
+            .collect();
+        assert!(overlapping_member_changed(&keys, &stored, &changed_map, "cfg_v1"));
+        assert!(!overlapping_member_changed(&keys, &stored, &changed_map, "cfg_v2"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_path_key_matches_across_symlinks() {
+        let dir = std::env::temp_dir().join(format!("cedinia_symlink_test_{}", std::process::id()));
+        let real_dir = dir.join("real");
+        let link_dir = dir.join("link");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&real_dir).unwrap();
+        let file = real_dir.join("img.jpg");
+        std::fs::write(&file, b"abc").unwrap();
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+        let mut cache = HashMap::new();
+        let k_real = canonical_path_key(&file.to_string_lossy(), &mut cache);
+        let k_link = canonical_path_key(&link_dir.join("img.jpg").to_string_lossy(), &mut cache);
+        assert_eq!(k_real, k_link);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
