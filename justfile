@@ -3,7 +3,7 @@ set export := true
 
 # Android related commands require these env variables to be set in your shell:
 # export ANDROID_HOME=~/android-sdk
-# export ANDROID_NDK_HOME=~/android-sdk/ndk/27.2.12479018
+# export ANDROID_NDK_HOME=~/android-sdk/ndk/30.0.16248370
 
 adb := "adb"
 apk_package := "io.github.qarmin.cedinia"
@@ -61,7 +61,7 @@ doctor:
     warn "java (JDK 17)"                         "sudo apt install openjdk-17-jdk" bash -c "command -v java"
     warn "keytool (gen_keystores)"               "comes with the JDK" bash -c "command -v keytool"
     warn "ANDROID_HOME is a directory"           "export ANDROID_HOME=\$HOME/android-sdk, see cedinia/TMP_INSTALL.md" bash -c '[ -d "${ANDROID_HOME:-}" ]'
-    warn "ANDROID_NDK_HOME is a directory"       "export ANDROID_NDK_HOME=\$ANDROID_HOME/ndk/27.2.12479018" bash -c '[ -d "${ANDROID_NDK_HOME:-}" ]'
+    warn "ANDROID_NDK_HOME is a directory"       "export ANDROID_NDK_HOME=\$ANDROID_HOME/ndk/30.0.16248370" bash -c '[ -d "${ANDROID_NDK_HOME:-}" ]'
     warn "SDK platform + build-tools"            "sdkmanager \"platforms;android-35\" \"build-tools;35.0.0\"" bash -c '[ -d "${ANDROID_HOME:-}/platforms" ] && [ -d "${ANDROID_HOME:-}/build-tools" ]'
     warn "adb (install/run)"                     "sdkmanager platform-tools, add it to PATH" adb --version
     warn "keystore_pass file"                    "echo -n 123456 > keystore_pass (git-ignored)" test -f keystore_pass
@@ -79,7 +79,7 @@ setup_android:
     #!/usr/bin/env bash
     set -euo pipefail
     SDK="${ANDROID_HOME:-$HOME/android-sdk}"
-    NDK_VERSION="27.2.12479018"
+    NDK_VERSION="30.0.16248370"
     CMDLINE_TOOLS_ZIP="commandlinetools-linux-11076708_latest.zip"
 
     cargo apk --help >/dev/null 2>&1 || cargo install cargo-apk --locked
@@ -209,7 +209,7 @@ android_manual apk:
 android_asan smoke="":
     #!/usr/bin/env bash
     set -euo pipefail
-    : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to your NDK (e.g. \$ANDROID_HOME/ndk/27.2.12479018)}"
+    : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to your NDK (e.g. \$ANDROID_HOME/ndk/30.0.16248370)}"
     ROOT="$(pwd)"
     TRIPLE=aarch64-linux-android
     API=26

@@ -58,7 +58,9 @@ fn android_main(android_app: slint::android::AndroidApp) {
     let scale = android_app.config().density().unwrap_or(160) as f32 / 160.0;
     log::info!("android_main: display scale={:.2}", scale);
     log::info!("android_main: initialising jni_high context");
-    jni_high::AndroidContext::init(android_app.clone());
+    if let Err(e) = jni_high::AndroidContext::init(android_app.clone()) {
+        log::error!("android_main: jni_high context init failed: {e:?}");
+    }
     file_picker_android::init();
     log::info!("android_main: jni_high context ready");
     slint::android::init(android_app.clone()).expect("Failed to initialise Slint Android backend");

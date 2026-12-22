@@ -4,7 +4,7 @@
 # These are required by the justfile Android commands (justfile has `set export := true`)
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 export ANDROID_HOME=$HOME/android-sdk
-export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018   # NDK r27, see https://developer.android.com/ndk/downloads/revision_history
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370   # NDK r30, see https://developer.android.com/ndk/downloads/revision_history
 export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
 export PATH=$PATH:$ANDROID_HOME/platform-tools
 
@@ -27,7 +27,7 @@ sdkmanager \
     "platform-tools" \
     "platforms;android-35" \
     "build-tools;35.0.0" \
-    "ndk;27.2.12479018"
+    "ndk;30.0.16248370"
 
 #  Install cargo-apk 
 cargo install cargo-apk

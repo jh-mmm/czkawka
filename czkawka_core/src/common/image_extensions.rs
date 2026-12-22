@@ -22,7 +22,7 @@ macro_rules! concat_extensions {
 }
 
 const STILL_IMAGES: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "png", "bmp", "dib", "tiff", "tif", "tga", "ff", "webp", "exr", "qoi",
+    "jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "png", "bmp", "dib", "tiff", "tif", "tga", "webp", "exr", "qoi",
     "jxl", "avif", "dds", "hdr", "ppm", "pgm", "pbm", "pnm", "pam", "pfm",
 ];
 const HEIC: &[&str] = &["heif", "heifs", "heic", "heics", "avci", "avcs", "hif"];
