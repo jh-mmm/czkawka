@@ -7,13 +7,17 @@ export component IconButton {
     in property <color>  tint: CediniaColors.text_primary;
     callback clicked;
 
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
 
     Rectangle {
-        border-radius: 24px;
-        background: ta.has-hover && root.enabled ? CediniaColors.ripple : transparent;
-        animate background { duration: 120ms; }
+        border-radius: 22px;
+        background: ta.pressed && root.enabled
+            ? CediniaColors.ripple.darker(0.05)
+            : ta.has-hover && root.enabled
+                ? CediniaColors.ripple
+                : transparent;
+        animate background { duration: 100ms; }
 
         ta := TouchArea {
             enabled: root.enabled;
@@ -23,8 +27,8 @@ export component IconButton {
         Image {
             source: root.icon;
             colorize: root.enabled ? root.tint : CediniaColors.text_disabled;
-            width: 24px;
-            height: 24px;
+            width: 22px;
+            height: 22px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
         }

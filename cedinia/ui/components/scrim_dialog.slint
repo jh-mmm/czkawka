@@ -6,16 +6,16 @@ export component ScrimDialog inherits Rectangle {
     in property <bool>   dismissible: true;
     callback dismissed;
 
-    // Card
-    in property <length> card_max_width: 360px;
-    in property <length> side_margin: 48px;
-    in property <length> card_radius: 16px;
-    in property <length> card_padding: 24px;
+    // MIUIX OverlayDialog Card
+    in property <length> card_max_width: 356px;
+    in property <length> side_margin: 32px;
+    in property <length> card_radius: 24px;
+    in property <length> card_padding: 22px;
     in property <length> card_spacing: 16px;
-    in property <color>  card_bg: CediniaColors.bg_elevated;
+    in property <color>  card_bg: CediniaColors.bg_dialog;
     in property <bool>   bordered: false;
-    in property <length> shadow_blur: 24px;
-    in property <color>  shadow_color: CediniaColors.shadow_md;
+    in property <length> shadow_blur: 32px;
+    in property <color>  shadow_color: CediniaColors.shadow_lg;
 
     background: root.strong_scrim ? CediniaColors.scrim_strong : CediniaColors.scrim;
 
@@ -33,6 +33,7 @@ export component ScrimDialog inherits Rectangle {
         border-width: root.bordered ? 1px : 0px;
         border-color: CediniaColors.divider;
         drop-shadow-blur: root.shadow_blur;
+        drop-shadow-offset-y: 8px;
         drop-shadow-color: root.shadow_color;
         clip: true;
 

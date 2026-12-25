@@ -284,10 +284,15 @@ export global AppState {
     in-out property <image>              compare_left_image;
     in-out property <image>              compare_right_image;
     in-out property <image>              compare_diff_image;
+    in-out property <bool>               compare_diff_active:      false;
+    in-out property <bool>               compare_diff_failed:      false;
+    in-out property <int>                compare_reset_view_gen:   0;
     in-out property <[CompareImageData]> compare_images:           [];
     in-out property <int>                compare_current_group_idx: 0;
     in-out property <int>                compare_total_groups:      0;
     in-out property <bool>               ignore_undo_visible:       false;
+
+    callback gallery_request_group_thumbs(int); // group_idx becoming visible in ListView
 
     callback compare_open(int);           // group_idx in similar_images_groups
     callback compare_open_by_flat_idx(int); // header flat_idx in similar_images_model

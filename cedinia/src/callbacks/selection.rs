@@ -73,8 +73,26 @@ pub(crate) fn wire_selection(
             if n == 0 {
                 return;
             }
+            let message = if tool == ActiveTool::SimilarImages {
+                let (total_images, total_groups, unsafe_groups) = similar_delete_stats(&win);
+                let mut msg = crate::flc!(
+                    "gallery_confirm_delete_msg",
+                    total_images = total_images,
+                    total_groups = total_groups
+                );
+                if unsafe_groups > 0 {
+                    msg.push_str("\n\n");
+                    msg.push_str(&crate::flc!(
+                        "gallery_confirm_delete_warning",
+                        unsafe_groups = unsafe_groups
+                    ));
+                }
+                msg
+            } else {
+                crate::flc!("confirm_delete_items", n = n)
+            };
             let state = win.global::<AppState>();
-            state.set_confirm_popup_message(slint::SharedString::from(crate::flc!("confirm_delete_items", n = n)));
+            state.set_confirm_popup_message(slint::SharedString::from(message));
             state.set_confirm_popup_action(ConfirmPopupAction::Delete);
             state.set_confirm_popup_visible(true);
             let _ = tx.clone();
@@ -184,34 +202,7 @@ pub(crate) fn wire_selection(
         let weak = window.as_weak();
         window.global::<AppState>().on_request_gallery_delete(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_request_gallery_delete");
-            let groups = win.get_similar_images_groups();
-
-            let mut total_images = 0i32;
-            let mut total_groups = 0i32;
-            let mut unsafe_groups = 0i32;
-
-            for gi in 0..groups.row_count() {
-                let Some(group) = groups.row_data(gi) else {
-                    continue;
-                };
-                let mut group_len = 0usize;
-                let mut checked = 0usize;
-                for ii in 0..group.items.row_count() {
-                    if let Some(it) = group.items.row_data(ii) {
-                        group_len += 1;
-                        if it.checked && !it.is_reference {
-                            checked += 1;
-                        }
-                    }
-                }
-                if checked > 0 {
-                    total_groups += 1;
-                    total_images += checked as i32;
-                    if checked == group_len {
-                        unsafe_groups += 1;
-                    }
-                }
-            }
+            let (total_images, total_groups, unsafe_groups) = similar_delete_stats(&win);
 
             if total_images == 0 {
                 return;
@@ -292,8 +283,9 @@ pub(crate) fn wire_selection(
         });
     }
     {
+        let stop_cell_cancel = Rc::clone(&delete_stop);
         window.global::<AppState>().on_delete_stop_requested(move || {
-            delete_stop.borrow().store(true, Ordering::Relaxed);
+            stop_cell_cancel.borrow().store(true, Ordering::Relaxed);
         });
     }
     {
@@ -322,12 +314,17 @@ pub(crate) fn wire_selection(
     {
         let weak = window.as_weak();
         let tx_confirm = delete_tx;
+        let stop_cell_list = Rc::clone(&delete_stop);
         window.global::<AppState>().on_confirm_popup_ok(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_confirm_popup_ok");
             let action = win.global::<AppState>().get_confirm_popup_action();
             win.global::<AppState>().set_confirm_popup_visible(false);
             match action {
-                ConfirmPopupAction::Delete => execute_delete_selected(&win, tx_confirm.clone()),
+                ConfirmPopupAction::Delete => {
+                    let new_stop = Arc::new(AtomicBool::new(false));
+                    *stop_cell_list.borrow_mut() = Arc::clone(&new_stop);
+                    execute_delete_selected(&win, tx_confirm.clone(), new_stop);
+                }
                 ConfirmPopupAction::Rename => execute_rename_selected(&win, tx_confirm.clone()),
                 ConfirmPopupAction::RenameBadNames => execute_rename_bad_names(&win, tx_confirm.clone()),
                 ConfirmPopupAction::CleanExif => execute_clean_exif_selected(&win, tx_confirm.clone()),
@@ -344,6 +341,38 @@ pub(crate) fn wire_selection(
                 .set_confirm_popup_visible(false);
         });
     }
+}
+
+fn similar_delete_stats(win: &MainWindow) -> (i32, i32, i32) {
+    let groups = win.get_similar_images_groups();
+    let mut total_images = 0i32;
+    let mut total_groups = 0i32;
+    let mut unsafe_groups = 0i32;
+
+    for gi in 0..groups.row_count() {
+        let Some(group) = groups.row_data(gi) else {
+            continue;
+        };
+        let mut group_len = 0usize;
+        let mut checked = 0usize;
+        for ii in 0..group.items.row_count() {
+            if let Some(it) = group.items.row_data(ii) {
+                group_len += 1;
+                if it.checked && !it.is_reference {
+                    checked += 1;
+                }
+            }
+        }
+        if checked > 0 {
+            total_groups += 1;
+            total_images += checked as i32;
+            if checked == group_len {
+                unsafe_groups += 1;
+            }
+        }
+    }
+
+    (total_images, total_groups, unsafe_groups)
 }
 
 pub(crate) fn get_model_for_tool(win: &MainWindow, tool: ActiveTool) -> ModelRc<FileEntry> {

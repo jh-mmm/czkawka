@@ -5,58 +5,74 @@ import { ScanState } from "../globals/common.slint";
 
 export component TopAppBar {
     in property <string> title: "Cedinia";
-    height: 56px;
+    height: 60px;
 
+    // Borderless MIUIX / HyperOS header that blends seamlessly into the canvas
     Rectangle {
-        background: CediniaColors.bg_elevated;
-        drop-shadow-color: CediniaColors.shadow_sm;
-        drop-shadow-blur: 6px;
-        drop-shadow-offset-y: 2px;
+        background: CediniaColors.bg_primary;
 
         HorizontalLayout {
             height: parent.height;
             padding-left: 16px;
-            padding-right: 12px;
-            spacing: 10px;
+            padding-right: 16px;
+            spacing: 12px;
             alignment: LayoutAlignment.start;
-        
+
             VerticalLayout {
-                Rectangle {}
-                Image {
-                    source: @image-url("../../icons/cedinia_logo.svg");
-                    width: 48px;
-                    height: 48px;
-                    horizontal-alignment: ImageHorizontalAlignment.center;
-                    vertical-alignment: ImageVerticalAlignment.center;
+                alignment: LayoutAlignment.center;
+                horizontal-stretch: 0.0;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: CediniaColors.bg_surface;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-color: CediniaColors.shadow_sm;
+
+                    Image {
+                        source: @image-url("../../icons/cedinia_logo.svg");
+                        width: 34px;
+                        height: 34px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        horizontal-alignment: ImageHorizontalAlignment.center;
+                        vertical-alignment: ImageVerticalAlignment.center;
+                    }
                 }
-                Rectangle {}
             }
 
             VerticalLayout {
                 alignment: LayoutAlignment.center;
                 horizontal-stretch: 1.0;
-                spacing: 2px;
+                spacing: 1px;
                 HorizontalLayout {
+                    spacing: 8px;
+                    alignment: LayoutAlignment.start;
                     Text {
                         text: root.title;
-                        color: CediniaColors.accent_light;
+                        color: CediniaColors.text_primary;
                         font-size: Fonts.title_lg;
                         font-weight: Fonts.bold;
+                        overflow: elide;
                     }
-                    if AppState.scan_state == ScanState.Scanning : Rectangle {
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        background: CediniaColors.accent;
-                        vertical-stretch: 0.0;
-                        animate opacity {
-                            duration: 800ms;
-                            iteration-count: -1;
-                            easing: ease-in-out;
+                    if AppState.scan_state == ScanState.Scanning : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: CediniaColors.accent;
+                            animate opacity {
+                                duration: 800ms;
+                                iteration-count: -1;
+                                easing: ease-in-out;
+                            }
                         }
                     }
                 }
-                Text {
+                if AppState.status_message != "" : Text {
                     text: AppState.status_message;
                     color: CediniaColors.text_secondary;
                     font-size: Fonts.caption;

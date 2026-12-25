@@ -33,14 +33,18 @@ pub(crate) enum DeleteEvent {
 
     Finished(Vec<String>, Vec<String>),
 
-    ListDeleteFinished(Vec<String>, Vec<String>),
+    ListDeleteFinished(ActiveTool, Vec<String>, Vec<String>),
 
     ListRenameFinished(ActiveTool, usize, Vec<String>),
 
     ExifCleanFinished(Vec<String>, Vec<String>),
 }
 
-pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sender<DeleteEvent>) {
+pub(crate) fn execute_delete_selected(
+    win: &MainWindow,
+    tx: std::sync::mpsc::Sender<DeleteEvent>,
+    stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     let tool = win.global::<AppState>().get_active_tool();
     let model = get_model_for_tool(win, tool);
     let vm = vm_of(&model);
@@ -67,6 +71,9 @@ pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
         let mut errors: Vec<String> = Vec::new();
 
         for (i, (_idx, path)) in to_delete.iter().enumerate() {
+            if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
             match delete_path(path) {
                 Ok(()) => {
                     deleted_paths.push(path.clone());
@@ -77,7 +84,7 @@ pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
                 let _ = tx.send(DeleteEvent::Progress(i + 1, total));
             }
         }
-        let _ = tx.send(DeleteEvent::ListDeleteFinished(deleted_paths, errors));
+        let _ = tx.send(DeleteEvent::ListDeleteFinished(tool, deleted_paths, errors));
     });
 }
 
@@ -285,15 +292,14 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                 show_delete_errors(win, &errors);
             }
         }
-        DeleteEvent::ListDeleteFinished(deleted, errors) => {
+        DeleteEvent::ListDeleteFinished(tool, deleted, errors) => {
             win.global::<AppState>().set_delete_running(false);
 
             let del_set: std::collections::HashSet<String> = deleted.iter().cloned().collect();
             if !del_set.is_empty() {
-                let tool = win.global::<AppState>().get_active_tool();
                 if tool == ActiveTool::SimilarImages {
                     // Rebuild both flat and gallery models from the consistent pre-delete
-                    // models so item.flat_idx -> old_flat val_int lookups remain valid.
+                    // models using the initiating tool so tab switches never corrupt results.
                     rebuild_similar_images_after_delete(win, &del_set);
                 } else {
                     let model = get_model_for_tool(win, tool);

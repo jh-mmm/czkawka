@@ -31,6 +31,7 @@ struct UndoIgnoredGroup {
     items: Vec<SimilarImageItem>,
     val_ints: Vec<ModelRc<i32>>,
     stored_paths: HashSet<String>,
+    replaced_records: Vec<IgnoredSimilarGroup>,
 }
 
 thread_local! {
@@ -428,11 +429,11 @@ pub fn filter_and_update_ignored_groups(
     kept_groups
 }
 
-pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) -> usize {
+pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) -> (usize, Vec<IgnoredSimilarGroup>) {
     let _guard = STORE_LOCK.lock();
     let members = canonicalize_members(members);
     if members.len() < 2 {
-        return load_store_unlocked().groups.len();
+        return (load_store_unlocked().groups.len(), Vec::new());
     }
     let mut canon_cache: HashMap<String, String> = HashMap::new();
     let new_paths: HashSet<String> = members
@@ -440,18 +441,29 @@ pub fn add_ignored_group(members: Vec<IgnoredImageMember>, hash_config: String) 
         .map(|m| canonical_path_key(&m.path, &mut canon_cache))
         .collect();
     let mut store = load_store_unlocked();
-    // Replace any older overlapping ignored group to keep the store clean.
-    store.groups.retain(|g| {
-        !g.members
-            .iter()
-            .any(|m| new_paths.contains(&canonical_path_key(&m.path, &mut canon_cache)))
-    });
-    store.groups.push(IgnoredSimilarGroup { members, hash_config });
+    // Only replace older records that are equal to or a strict subset of the new group.
+    // Partial overlaps and supersets (e.g. an older [A, B, C] when ignoring [A, D]) are preserved
+    // so ignoring a smaller/different group never silently wipes unrelated ignore history.
+    let mut kept = Vec::with_capacity(store.groups.len() + 1);
+    let mut replaced = Vec::new();
+    for g in store.groups.drain(..) {
+        let is_covered = !g.members.is_empty()
+            && g.members
+                .iter()
+                .all(|m| new_paths.contains(&canonical_path_key(&m.path, &mut canon_cache)));
+        if is_covered {
+            replaced.push(g);
+        } else {
+            kept.push(g);
+        }
+    }
+    kept.push(IgnoredSimilarGroup { members, hash_config });
+    store.groups = kept;
     save_store_unlocked(&store);
-    store.groups.len()
+    (store.groups.len(), replaced)
 }
 
-pub fn remove_ignored_group_by_paths(paths: &HashSet<String>) -> usize {
+pub fn remove_ignored_group_and_restore(paths: &HashSet<String>, restore: Vec<IgnoredSimilarGroup>) -> usize {
     let _guard = STORE_LOCK.lock();
     let mut canon_cache: HashMap<String, String> = HashMap::new();
     let target_keys: HashSet<String> = paths
@@ -461,11 +473,18 @@ pub fn remove_ignored_group_by_paths(paths: &HashSet<String>) -> usize {
     let mut store = load_store_unlocked();
     let before = store.groups.len();
     store.groups.retain(|g| {
-        !g.members
+        let keys: HashSet<String> = g
+            .members
             .iter()
-            .any(|m| target_keys.contains(&canonical_path_key(&m.path, &mut canon_cache)))
+            .map(|m| canonical_path_key(&m.path, &mut canon_cache))
+            .collect();
+        keys != target_keys
     });
-    if store.groups.len() != before {
+    let changed = store.groups.len() != before || !restore.is_empty();
+    if !restore.is_empty() {
+        store.groups.extend(restore);
+    }
+    if changed {
         save_store_unlocked(&store);
     }
     store.groups.len()
@@ -527,175 +546,156 @@ fn extract_member_from_ui(item: &SimilarImageItem, flat_model: &ModelRc<FileEntr
     }
 }
 
-pub fn remove_group_from_ui(win: &MainWindow, remove_group_idx: usize) {
-    let old_groups = win.get_similar_images_groups();
-    let old_flat = win.get_similar_images_model();
-
-    let mut new_groups: Vec<SimilarGroupCard> = Vec::with_capacity(old_groups.row_count().saturating_sub(1));
-    let mut new_flat: Vec<FileEntry> = Vec::new();
-    let mut selected_count: i32 = 0;
-
-    for gi in 0..old_groups.row_count() {
-        if gi == remove_group_idx {
-            continue;
-        }
-        let Some(group) = old_groups.row_data(gi) else {
-            continue;
-        };
-
-        new_flat.push(FileEntry {
-            checked: false,
-            is_header: true,
-            is_reference: false,
-            val_str: ModelRc::new(VecModel::from(vec![
-                group.label.clone(),
-                SharedString::default(),
-                SharedString::default(),
-                SharedString::default(),
-            ])),
-            val_int: ModelRc::new(VecModel::from(Vec::new())),
-        });
-
-        let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(group.items.row_count());
-        for ii in 0..group.items.row_count() {
-            let Some(mut item) = group.items.row_data(ii) else {
-                continue;
-            };
-            let old_val_int = usize::try_from(item.flat_idx)
-                .ok()
-                .and_then(|idx| old_flat.row_data(idx))
-                .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
-
-            if item.checked && !item.is_reference {
-                selected_count += 1;
-            } else {
-                item.checked = false;
+fn find_flat_header_pos(flat_vm: &VecModel<FileEntry>, target_group_idx: usize) -> Option<usize> {
+    let mut seen_headers = 0usize;
+    for i in 0..flat_vm.row_count() {
+        if flat_vm.row_data(i).is_some_and(|e| e.is_header) {
+            if seen_headers == target_group_idx {
+                return Some(i);
             }
-            item.flat_idx = new_flat.len() as i32;
-            new_flat.push(FileEntry {
-                checked: item.checked,
-                is_header: false,
-                is_reference: item.is_reference,
-                val_str: item.val_str.clone(),
-                val_int: old_val_int,
-            });
-            rebuilt_items.push(item);
+            seen_headers += 1;
         }
+    }
+    None
+}
 
-        new_groups.push(SimilarGroupCard {
-            label: group.label,
-            items: ModelRc::new(VecModel::from(rebuilt_items)),
-        });
+pub fn remove_group_from_ui(win: &MainWindow, remove_group_idx: usize) {
+    let groups_rc = win.get_similar_images_groups();
+    let flat_rc = win.get_similar_images_model();
+
+    let (Some(groups_vm), Some(flat_vm)) = (
+        groups_rc.as_any().downcast_ref::<VecModel<SimilarGroupCard>>(),
+        flat_rc.as_any().downcast_ref::<VecModel<FileEntry>>(),
+    ) else {
+        return;
+    };
+    if remove_group_idx >= groups_vm.row_count() {
+        return;
     }
 
-    win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
-    win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
-    win.global::<AppState>().set_selected_count(selected_count);
+    let removed_card = groups_vm.remove(remove_group_idx);
+    let mut removed_checked = 0i64;
+    for ii in 0..removed_card.items.row_count() {
+        if removed_card
+            .items
+            .row_data(ii)
+            .is_some_and(|it| it.checked && !it.is_reference)
+        {
+            removed_checked += 1;
+        }
+    }
+
+    let removed_len = 1 + removed_card.items.row_count();
+    if let Some(header_pos) = find_flat_header_pos(flat_vm, remove_group_idx) {
+        for _ in 0..removed_len {
+            if header_pos < flat_vm.row_count() {
+                flat_vm.remove(header_pos);
+            }
+        }
+    }
+
+    // Shift cached `flat_idx` on subsequent groups in place so ListView preserves scroll position.
+    let delta = removed_len as i32;
+    for gi in remove_group_idx..groups_vm.row_count() {
+        let Some(group) = groups_vm.row_data(gi) else {
+            continue;
+        };
+        for ii in 0..group.items.row_count() {
+            if let Some(mut item) = group.items.row_data(ii) {
+                item.flat_idx = item.flat_idx.saturating_sub(delta);
+                group.items.set_row_data(ii, item);
+            }
+        }
+    }
+
+    let state = win.global::<AppState>();
+    let updated_selected = (i64::from(state.get_selected_count()) - removed_checked).max(0) as i32;
+    state.set_selected_count(updated_selected);
 }
 
 fn restore_group_to_ui(win: &MainWindow, undo: UndoIgnoredGroup) {
-    let old_groups = win.get_similar_images_groups();
-    let old_flat = win.get_similar_images_model();
+    let groups_rc = win.get_similar_images_groups();
+    let flat_rc = win.get_similar_images_model();
 
-    let insert_at = undo.group_idx.min(old_groups.row_count());
-    let mut new_groups: Vec<SimilarGroupCard> = Vec::with_capacity(old_groups.row_count() + 1);
-    let mut new_flat: Vec<FileEntry> = Vec::new();
-    let mut selected_count: i32 = 0;
+    let (Some(groups_vm), Some(flat_vm)) = (
+        groups_rc.as_any().downcast_ref::<VecModel<SimilarGroupCard>>(),
+        flat_rc.as_any().downcast_ref::<VecModel<FileEntry>>(),
+    ) else {
+        return;
+    };
 
-    let push_restored =
-        |new_flat: &mut Vec<FileEntry>, new_groups: &mut Vec<SimilarGroupCard>, selected_count: &mut i32| {
-            new_flat.push(FileEntry {
-                checked: false,
-                is_header: true,
-                is_reference: false,
-                val_str: ModelRc::new(VecModel::from(vec![
-                    undo.label.clone(),
-                    SharedString::default(),
-                    SharedString::default(),
-                    SharedString::default(),
-                ])),
-                val_int: ModelRc::new(VecModel::from(Vec::new())),
-            });
-            let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(undo.items.len());
-            for (mut item, val_int) in undo.items.iter().cloned().zip(undo.val_ints.iter().cloned()) {
-                if item.checked && !item.is_reference {
-                    *selected_count += 1;
-                } else {
-                    item.checked = false;
-                }
-                item.flat_idx = new_flat.len() as i32;
-                new_flat.push(FileEntry {
-                    checked: item.checked,
-                    is_header: false,
-                    is_reference: item.is_reference,
-                    val_str: item.val_str.clone(),
-                    val_int,
-                });
-                rebuilt_items.push(item);
-            }
-            new_groups.push(SimilarGroupCard {
-                label: undo.label.clone(),
-                items: ModelRc::new(VecModel::from(rebuilt_items)),
-            });
-        };
+    let insert_at = undo.group_idx.min(groups_vm.row_count());
+    let flat_insert_pos = if insert_at >= groups_vm.row_count() {
+        flat_vm.row_count()
+    } else {
+        find_flat_header_pos(flat_vm, insert_at).unwrap_or_else(|| flat_vm.row_count())
+    };
 
-    for gi in 0..=old_groups.row_count() {
-        if gi == insert_at {
-            push_restored(&mut new_flat, &mut new_groups, &mut selected_count);
-        }
-        if gi == old_groups.row_count() {
-            break;
-        }
-        let Some(group) = old_groups.row_data(gi) else {
-            continue;
-        };
-
-        new_flat.push(FileEntry {
+    let inserted_len = 1 + undo.items.len();
+    flat_vm.insert(
+        flat_insert_pos,
+        FileEntry {
             checked: false,
             is_header: true,
             is_reference: false,
             val_str: ModelRc::new(VecModel::from(vec![
-                group.label.clone(),
+                undo.label.clone(),
                 SharedString::default(),
                 SharedString::default(),
                 SharedString::default(),
             ])),
             val_int: ModelRc::new(VecModel::from(Vec::new())),
-        });
+        },
+    );
 
-        let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(group.items.row_count());
-        for ii in 0..group.items.row_count() {
-            let Some(mut item) = group.items.row_data(ii) else {
-                continue;
-            };
-            let old_val_int = usize::try_from(item.flat_idx)
-                .ok()
-                .and_then(|idx| old_flat.row_data(idx))
-                .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
-
-            if item.checked && !item.is_reference {
-                selected_count += 1;
-            }
-            item.flat_idx = new_flat.len() as i32;
-            new_flat.push(FileEntry {
+    let mut restored_checked = 0i64;
+    let mut rebuilt_items: Vec<SimilarImageItem> = Vec::with_capacity(undo.items.len());
+    for (idx, (mut item, val_int)) in undo.items.into_iter().zip(undo.val_ints.into_iter()).enumerate() {
+        if item.checked && !item.is_reference {
+            restored_checked += 1;
+        } else {
+            item.checked = false;
+        }
+        let target_flat_idx = flat_insert_pos + 1 + idx;
+        item.flat_idx = target_flat_idx as i32;
+        flat_vm.insert(
+            target_flat_idx,
+            FileEntry {
                 checked: item.checked,
                 is_header: false,
                 is_reference: item.is_reference,
                 val_str: item.val_str.clone(),
-                val_int: old_val_int,
-            });
-            rebuilt_items.push(item);
-        }
-
-        new_groups.push(SimilarGroupCard {
-            label: group.label,
-            items: ModelRc::new(VecModel::from(rebuilt_items)),
-        });
+                val_int,
+            },
+        );
+        rebuilt_items.push(item);
     }
 
-    win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
-    win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
-    win.global::<AppState>().set_selected_count(selected_count);
+    groups_vm.insert(
+        insert_at,
+        SimilarGroupCard {
+            label: undo.label,
+            items: ModelRc::new(VecModel::from(rebuilt_items)),
+        },
+    );
+
+    // Shift cached `flat_idx` on subsequent groups in place so ListView preserves scroll position.
+    let delta = inserted_len as i32;
+    for gi in (insert_at + 1)..groups_vm.row_count() {
+        let Some(group) = groups_vm.row_data(gi) else {
+            continue;
+        };
+        for ii in 0..group.items.row_count() {
+            if let Some(mut item) = group.items.row_data(ii) {
+                item.flat_idx = item.flat_idx.saturating_add(delta);
+                group.items.set_row_data(ii, item);
+            }
+        }
+    }
+
+    let state = win.global::<AppState>();
+    let updated_selected = (i64::from(state.get_selected_count()) + restored_checked).max(0) as i32;
+    state.set_selected_count(updated_selected);
 }
 
 pub fn group_index_for_flat_header(flat_model: &ModelRc<FileEntry>, header_flat_idx: usize) -> Option<usize> {
@@ -739,7 +739,7 @@ fn ignore_group_at(win: &MainWindow, g_idx: usize) {
         val_ints.push(val_int);
     }
 
-    let new_count = add_ignored_group(members, get_last_hash_config());
+    let (new_count, replaced_records) = add_ignored_group(members, get_last_hash_config());
     LAST_UNDO.with(|u| {
         *u.borrow_mut() = Some(UndoIgnoredGroup {
             group_idx: g_idx,
@@ -747,6 +747,7 @@ fn ignore_group_at(win: &MainWindow, g_idx: usize) {
             items: ui_items,
             val_ints,
             stored_paths,
+            replaced_records,
         });
     });
 
@@ -806,7 +807,7 @@ pub fn wire_ignore_similar_group(app: &MainWindow) {
         let undo = LAST_UNDO.with(|u| u.borrow_mut().take());
         win.global::<AppState>().set_ignore_undo_visible(false);
         if let Some(undo) = undo {
-            let new_count = remove_ignored_group_by_paths(&undo.stored_paths);
+            let new_count = remove_ignored_group_and_restore(&undo.stored_paths, undo.replaced_records.clone());
             restore_group_to_ui(&win, undo);
             win.global::<SimilarImagesSettings>()
                 .set_ignored_groups_count(new_count as i32);

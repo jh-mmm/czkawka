@@ -1,31 +1,38 @@
 use std::{
+    collections::{HashMap, HashSet, VecDeque},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime},
 };
 
 use czkawka_core::common::image::{
-    ImgResizeOptions, LoadedImage, decode_thumbnail_as_rgba, encode_rgba_as_thumbnail, load_image_from_path,
+    ImgResizeOptions, LoadedImage, decode_thumbnail_as_rgba, encode_rgba_as_thumbnail, load_image_from_path_lenient,
 };
 use log::trace;
-
-use crate::scan_runner::FileItem;
 
 pub enum ThumbnailData {
     Loaded(Vec<u8>, u32, u32),
     Placeholder,
+    Evict,
 }
 
 pub struct ThumbnailResult {
     pub scan_id: u32,
+    pub item_gen: u64,
     pub group_idx: usize,
     pub item_idx: usize,
     pub path: String,
     pub data: ThumbnailData,
+}
+
+pub struct ThumbTask {
+    pub group_idx: usize,
+    pub item_idx: usize,
+    pub path: String,
 }
 
 fn get_total_ram_mb() -> u64 {
@@ -167,7 +174,7 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
         return Some(cached);
     }
     trace!("Generating thumbnail for {path} ({file_size} bytes)");
-    let loaded_data = load_image_from_path(
+    let loaded_data = load_image_from_path_lenient(
         path,
         Some(ImgResizeOptions {
             max_width: 256,
@@ -195,36 +202,6 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
     }
 
     Some((raw, w, h))
-}
-
-pub fn collect_thumb_tasks(items: &[FileItem]) -> Vec<(usize, usize, String)> {
-    use crate::common::{STR_IDX_NAME, STR_IDX_PATH};
-    let mut tasks = Vec::new();
-    // Advance group_idx lazily on the first item of a run, to mirror `build_gallery_groups` skipping empty groups.
-    let mut group_idx: i32 = -1;
-    let mut item_idx = 0usize;
-    let mut group_has_items = false;
-    for item in items {
-        if item.is_header {
-            group_has_items = false;
-            item_idx = 0;
-        } else {
-            if !group_has_items {
-                group_idx += 1;
-                group_has_items = true;
-            }
-            let name = &item.val_str[STR_IDX_NAME];
-            let path = &item.val_str[STR_IDX_PATH];
-            let full = if path.is_empty() {
-                name.clone()
-            } else {
-                format!("{path}/{name}")
-            };
-            tasks.push((group_idx as usize, item_idx, full));
-            item_idx += 1;
-        }
-    }
-    tasks
 }
 
 pub fn cleanup_old_thumbnails() {
@@ -268,90 +245,272 @@ pub fn cleanup_old_thumbnails() {
     }
 }
 
-pub fn spawn_thumbnail_loader(
-    tasks: Vec<(usize, usize, String)>,
-    tx: std::sync::mpsc::SyncSender<ThumbnailResult>,
-    cancel: Arc<AtomicBool>,
-    scan_id: u32,
-) {
-    let cache_dir = thumbnail_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
-    let cache_dir = Arc::new(cache_dir);
+struct LoadedThumbMeta {
+    group_idx: usize,
+    item_idx: usize,
+    bytes: u64,
+    last_used_tick: u64,
+}
 
-    std::thread::spawn(move || {
-        if tasks.is_empty() {
+struct ThumbQueueState {
+    queue: VecDeque<ThumbTask>,
+    queued_paths: HashSet<String>,
+    in_flight: HashSet<String>,
+    loaded: HashMap<String, LoadedThumbMeta>,
+    event_seq: u64,
+    used_bytes: u64,
+    tick: u64,
+    min_active_tick: u64,
+}
+
+/// Viewport-driven, LRU-bounded thumbnail loader.
+///
+/// Decodes only requested groups (with prefetch neighbors) and evicts least-recently-used
+/// thumbnails outside the active window back to the shared placeholder when RAM reaches
+/// `cache_limit_bytes()`, while keeping disk cache warm for instant reload on scroll-back.
+pub struct ThumbnailManager {
+    scan_id: u32,
+    limit_bytes: u64,
+    cancel: AtomicBool,
+    state: Mutex<ThumbQueueState>,
+    cvar: Condvar,
+}
+
+impl ThumbnailManager {
+    pub fn start(scan_id: u32, tx: std::sync::mpsc::SyncSender<ThumbnailResult>) -> Arc<Self> {
+        let cache_dir = thumbnail_cache_dir();
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let cache_dir = Arc::new(cache_dir);
+
+        let manager = Arc::new(Self {
+            scan_id,
+            limit_bytes: cache_limit_bytes(),
+            cancel: AtomicBool::new(false),
+            state: Mutex::new(ThumbQueueState {
+                queue: VecDeque::new(),
+                queued_paths: HashSet::new(),
+                in_flight: HashSet::new(),
+                loaded: HashMap::new(),
+                event_seq: 0,
+                used_bytes: 0,
+                tick: 0,
+                min_active_tick: 0,
+            }),
+            cvar: Condvar::new(),
+        });
+
+        let num_workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+        for _ in 0..num_workers {
+            let mgr = Arc::clone(&manager);
+            let worker_tx = tx.clone();
+            let dir = Arc::clone(&cache_dir);
+            std::thread::spawn(move || mgr.worker_loop(&worker_tx, &dir));
+        }
+
+        manager
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Ok(mut st) = self.state.lock() {
+            st.queue.clear();
+            st.queued_paths.clear();
+        }
+        self.cvar.notify_all();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Requests thumbnail loading for a batch of visible + prefetched items.
+    /// Already-loaded items refresh their LRU tick and live `(group_idx, item_idx)` hint;
+    /// unloaded items are pushed to the front of the LIFO queue so newly visible groups load first.
+    pub fn request_tasks(&self, tasks: Vec<ThumbTask>) {
+        if self.is_cancelled() || tasks.is_empty() {
             return;
         }
+        let mut wake = false;
+        if let Ok(mut st) = self.state.lock() {
+            st.tick = st.tick.saturating_add(1);
+            let cur_tick = st.tick;
+            // Protect items touched in recent scroll windows from immediate eviction.
+            st.min_active_tick = cur_tick.saturating_sub(2);
 
-        let num_workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
-
-        let limit = cache_limit_bytes();
-        let used_bytes = Arc::new(AtomicU64::new(0));
-        let next_idx = Arc::new(AtomicUsize::new(0));
-        let tasks = Arc::new(tasks);
-        let mut handles = Vec::with_capacity(num_workers);
-
-        for _ in 0..num_workers {
-            let tasks = tasks.clone();
-            let tx = tx.clone();
-            let cancel = cancel.clone();
-            let used_bytes = used_bytes.clone();
-            let next_idx = next_idx.clone();
-            let cache_dir = cache_dir.clone();
-
-            handles.push(std::thread::spawn(move || {
-                loop {
-                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if idx >= tasks.len() || cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-
-                    let (group_idx, item_idx, ref path) = tasks[idx];
-                    let cur = used_bytes.load(Ordering::Relaxed);
-                    let data = if cur >= limit {
-                        ThumbnailData::Placeholder
-                    } else {
-                        // Re-check right before the expensive decode so a superseded loader doesn't burn CPU/IO.
-                        if cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        match load_and_resize_thumbnail(path, &cache_dir) {
-                            Some((rgba, w, h)) => {
-                                let size = rgba.len() as u64;
-                                let prev = used_bytes.fetch_add(size, Ordering::SeqCst);
-                                if prev + size <= limit {
-                                    ThumbnailData::Loaded(rgba, w, h)
-                                } else {
-                                    used_bytes.fetch_sub(size, Ordering::SeqCst);
-                                    ThumbnailData::Placeholder
-                                }
-                            }
-                            None => ThumbnailData::Placeholder,
-                        }
-                    };
-
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-
-                    if tx
-                        .send(ThumbnailResult {
-                            scan_id,
-                            group_idx,
-                            item_idx,
-                            path: path.clone(),
-                            data,
-                        })
-                        .is_err()
+            for task in tasks.into_iter().rev() {
+                if let Some(meta) = st.loaded.get_mut(&task.path) {
+                    meta.last_used_tick = cur_tick;
+                    meta.group_idx = task.group_idx;
+                    meta.item_idx = task.item_idx;
+                    continue;
+                }
+                if st.in_flight.contains(&task.path) {
+                    continue;
+                }
+                if st.queued_paths.contains(&task.path) {
+                    // Promote to front so the most recently visible group decodes first.
+                    if let Some(pos) = st.queue.iter().position(|t| t.path == task.path)
+                        && let Some(existing) = st.queue.remove(pos)
                     {
-                        break;
+                        st.queue.push_front(ThumbTask {
+                            group_idx: task.group_idx,
+                            item_idx: task.item_idx,
+                            path: existing.path,
+                        });
+                    }
+                    continue;
+                }
+                st.queued_paths.insert(task.path.clone());
+                st.queue.push_front(task);
+                wake = true;
+            }
+        }
+        if wake {
+            self.cvar.notify_all();
+        }
+    }
+
+    fn collect_evictions(
+        st: &mut ThumbQueueState,
+        limit: u64,
+        protected_path: &str,
+    ) -> Vec<(u64, usize, usize, String)> {
+        let mut evictions = Vec::new();
+        while st.used_bytes > limit {
+            // Prefer evicting the oldest thumbnail outside the active scroll window.
+            let candidate_inactive = st
+                .loaded
+                .iter()
+                .filter(|(p, m)| p.as_str() != protected_path && m.last_used_tick < st.min_active_tick)
+                .min_by_key(|(_, m)| m.last_used_tick)
+                .map(|(p, _)| p.clone());
+
+            let victim_path = candidate_inactive.or_else(|| {
+                st.loaded
+                    .iter()
+                    .filter(|(p, _)| p.as_str() != protected_path)
+                    .min_by_key(|(_, m)| m.last_used_tick)
+                    .map(|(p, _)| p.clone())
+            });
+
+            let Some(path) = victim_path else {
+                break;
+            };
+            if let Some(meta) = st.loaded.remove(&path) {
+                st.used_bytes = st.used_bytes.saturating_sub(meta.bytes);
+                st.event_seq = st.event_seq.saturating_add(1);
+                evictions.push((st.event_seq, meta.group_idx, meta.item_idx, path));
+            }
+        }
+        evictions
+    }
+
+    fn worker_loop(&self, tx: &std::sync::mpsc::SyncSender<ThumbnailResult>, cache_dir: &Path) {
+        loop {
+            let task = {
+                let Ok(mut st) = self.state.lock() else {
+                    break;
+                };
+                loop {
+                    if self.is_cancelled() {
+                        return;
+                    }
+                    if let Some(t) = st.queue.pop_front() {
+                        st.queued_paths.remove(&t.path);
+                        if st.loaded.contains_key(&t.path) || st.in_flight.contains(&t.path) {
+                            continue;
+                        }
+                        st.in_flight.insert(t.path.clone());
+                        break t;
+                    }
+                    st = match self.cvar.wait(st) {
+                        Ok(guard) => guard,
+                        Err(_) => return,
+                    };
+                }
+            };
+
+            if self.is_cancelled() {
+                if let Ok(mut st) = self.state.lock() {
+                    st.in_flight.remove(&task.path);
+                }
+                return;
+            }
+
+            let decoded = load_and_resize_thumbnail(&task.path, cache_dir);
+
+            let (item_gen, data, evictions) = {
+                let Ok(mut st) = self.state.lock() else {
+                    break;
+                };
+                st.in_flight.remove(&task.path);
+                if self.is_cancelled() {
+                    return;
+                }
+                match decoded {
+                    Some((rgba, w, h)) => {
+                        let bytes = rgba.len() as u64;
+                        st.tick = st.tick.saturating_add(1);
+                        let cur_tick = st.tick;
+                        let prev_bytes = st.loaded.insert(
+                            task.path.clone(),
+                            LoadedThumbMeta {
+                                group_idx: task.group_idx,
+                                item_idx: task.item_idx,
+                                bytes,
+                                last_used_tick: cur_tick,
+                            },
+                        );
+                        if let Some(old) = prev_bytes {
+                            st.used_bytes = st.used_bytes.saturating_sub(old.bytes);
+                        }
+                        st.used_bytes = st.used_bytes.saturating_add(bytes);
+                        let evicts = Self::collect_evictions(&mut st, self.limit_bytes, &task.path);
+                        st.event_seq = st.event_seq.saturating_add(1);
+                        (st.event_seq, ThumbnailData::Loaded(rgba, w, h), evicts)
+                    }
+                    None => {
+                        st.event_seq = st.event_seq.saturating_add(1);
+                        (st.event_seq, ThumbnailData::Placeholder, Vec::new())
                     }
                 }
-            }));
-        }
+            };
 
-        for h in handles {
-            h.join().expect("Thumbnail loader panicked");
+            for (ev_seq, ev_g, ev_i, ev_path) in evictions {
+                if self.is_cancelled() {
+                    return;
+                }
+                if tx
+                    .send(ThumbnailResult {
+                        scan_id: self.scan_id,
+                        item_gen: ev_seq,
+                        group_idx: ev_g,
+                        item_idx: ev_i,
+                        path: ev_path,
+                        data: ThumbnailData::Evict,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+
+            if self.is_cancelled() {
+                return;
+            }
+            if tx
+                .send(ThumbnailResult {
+                    scan_id: self.scan_id,
+                    item_gen,
+                    group_idx: task.group_idx,
+                    item_idx: task.item_idx,
+                    path: task.path,
+                    data,
+                })
+                .is_err()
+            {
+                return;
+            }
         }
-    });
+    }
 }

@@ -29,7 +29,7 @@ use crate::{
     set_initial_gui_infos::set_initial_gui_infos,
     settings::{apply_settings_to_gui, collect_settings_from_gui, load_dirs, load_settings, save_dirs, save_settings},
     thumbnail_loader::{
-        ThumbnailData, collect_thumb_tasks, make_placeholder_image, rgba_to_slint_image, spawn_thumbnail_loader,
+        ThumbTask, ThumbnailData, ThumbnailManager, make_placeholder_image, rgba_to_slint_image,
     },
     translations::translate_items,
     volumes::home_dir,
@@ -95,23 +95,47 @@ fn set_tool_model(weak: Weak<MainWindow>, items: Vec<FileItem>, setter: fn(&Main
     .expect("Failed to invoke progress update in event loop");
 }
 
+fn collect_group_window_tasks(win: &MainWindow, start_group: usize, end_group_inclusive: usize) -> Vec<ThumbTask> {
+    let groups = win.get_similar_images_groups();
+    let count = groups.row_count();
+    if count == 0 || start_group >= count {
+        return Vec::new();
+    }
+    let last = end_group_inclusive.min(count - 1);
+    let mut tasks = Vec::new();
+    for gi in start_group..=last {
+        if let Some(group) = groups.row_data(gi) {
+            for ii in 0..group.items.row_count() {
+                if let Some(item) = group.items.row_data(ii) {
+                    tasks.push(ThumbTask {
+                        group_idx: gi,
+                        item_idx: ii,
+                        path: item.full_path.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    tasks
+}
+
 struct GuiHandler {
     weak: Weak<MainWindow>,
     scan_gen: Arc<AtomicU32>,
     thumb_tx: std::sync::mpsc::SyncSender<crate::thumbnail_loader::ThumbnailResult>,
-    thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
+    thumb_manager: Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>>,
 }
 
 impl ScanResultHandler for GuiHandler {
     fn on_result(&self, result: ScanResult) {
         let weak = self.weak.clone();
-        let current_gen = self.scan_gen.load(Ordering::SeqCst);
 
         match result {
             ScanResult::Progress(p) => {
+                let scan_gen = Arc::clone(&self.scan_gen);
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
-                    if p.scan_id != current_gen {
+                    if p.scan_id != scan_gen.load(Ordering::SeqCst) {
                         return;
                     }
                     let pd = ProgressData {
@@ -129,7 +153,7 @@ impl ScanResultHandler for GuiHandler {
             ScanResult::EmptyFolders(items) => set_tool_model(weak, items, MainWindow::set_empty_folder_model),
             ScanResult::SimilarImages(id, items) => {
                 let thumb_tx = self.thumb_tx.clone();
-                let thumb_cancel = Arc::clone(&self.thumb_cancel);
+                let thumb_manager = Arc::clone(&self.thumb_manager);
                 let scan_gen = Arc::clone(&self.scan_gen);
                 slint::invoke_from_event_loop(move || {
                     let Some(win) = weak.upgrade() else {
@@ -138,9 +162,9 @@ impl ScanResultHandler for GuiHandler {
                     if id != scan_gen.load(Ordering::SeqCst) {
                         return;
                     }
-                    let tasks = collect_thumb_tasks(&items);
                     let ph = make_placeholder_image();
                     let groups = crate::model::build_gallery_groups(&items, &ph);
+                    let group_count = groups.len();
                     win.set_similar_images_model(make_file_model(items));
                     win.set_similar_images_groups(ModelRc::new(VecModel::from(groups)));
                     crate::ignored_similar_images::clear_undo_buffer();
@@ -148,12 +172,16 @@ impl ScanResultHandler for GuiHandler {
                     win.global::<crate::SimilarImagesSettings>()
                         .set_ignored_groups_count(crate::ignored_similar_images::ignored_groups_count());
 
-                    if let Ok(mut cancel_guard) = thumb_cancel.lock() {
-                        cancel_guard.store(true, Ordering::Relaxed);
-                        let new_cancel = Arc::new(AtomicBool::new(false));
-                        *cancel_guard = new_cancel.clone();
-                        drop(cancel_guard);
-                        spawn_thumbnail_loader(tasks, thumb_tx, new_cancel, id);
+                    if let Ok(mut guard) = thumb_manager.lock() {
+                        if let Some(old_mgr) = guard.take() {
+                            old_mgr.cancel();
+                        }
+                        if group_count > 0 {
+                            let mgr = ThumbnailManager::start(id, thumb_tx);
+                            let initial_tasks = collect_group_window_tasks(&win, 0, 8);
+                            mgr.request_tasks(initial_tasks);
+                            *guard = Some(mgr);
+                        }
                     }
                 })
                 .expect("Failed to invoke progress update in event loop");
@@ -182,9 +210,10 @@ impl ScanResultHandler for GuiHandler {
                 .expect("Failed to invoke file search results in event loop");
             }
             ScanResult::Finished(id) => {
+                let scan_gen = Arc::clone(&self.scan_gen);
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
-                    if id != current_gen {
+                    if id != scan_gen.load(Ordering::SeqCst) {
                         return;
                     }
                     let was_stopping = win.global::<AppState>().get_scan_state() == ScanState::Stopping;
@@ -289,15 +318,14 @@ fn run_app_inner(
     let scan_gen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
 
     let (thumb_tx, thumb_rx) = std::sync::mpsc::sync_channel::<crate::thumbnail_loader::ThumbnailResult>(32);
-    let thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>> =
-        Arc::new(std::sync::Mutex::new(Arc::new(AtomicBool::new(false))));
+    let thumb_manager: Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>> = Arc::new(std::sync::Mutex::new(None));
     let placeholder: Rc<std::cell::OnceCell<slint::Image>> = Rc::new(std::cell::OnceCell::new());
 
     let handler = GuiHandler {
         weak: window.as_weak(),
         scan_gen: Arc::clone(&scan_gen),
         thumb_tx,
-        thumb_cancel: Arc::clone(&thumb_cancel),
+        thumb_manager: Arc::clone(&thumb_manager),
     };
     let (scan_tx_inner, stop_flag) = start_worker(handler);
     let scan_tx = Rc::new(scan_tx_inner);
@@ -328,8 +356,27 @@ fn run_app_inner(
         excluded_dirs.clone(),
         referenced_dirs.clone(),
         scan_gen.clone(),
-        Arc::clone(&thumb_cancel),
+        Arc::clone(&thumb_manager),
     );
+    {
+        let weak_vis = window.as_weak();
+        let mgr_vis = Arc::clone(&thumb_manager);
+        window.global::<AppState>().on_gallery_request_group_thumbs(move |group_idx| {
+            let Some(win) = weak_vis.upgrade() else {
+                return;
+            };
+            let Ok(gi) = usize::try_from(group_idx) else {
+                return;
+            };
+            let mgr = mgr_vis.lock().ok().and_then(|g| g.clone());
+            if let Some(mgr) = mgr {
+                let start = gi.saturating_sub(2);
+                let end = gi.saturating_add(5);
+                let tasks = collect_group_window_tasks(&win, start, end);
+                mgr.request_tasks(tasks);
+            }
+        });
+    }
     wire_permission(&window);
     wire_notification_settings(&window);
     wire_selection(&window, delete_tx, Rc::clone(&delete_stop));
@@ -362,6 +409,8 @@ fn run_app_inner(
     let scan_gen_poll = scan_gen;
     let delete_rx_poll = delete_rx;
     let timer = Timer::default();
+    let mut last_thumb_scan_id: u32 = 0;
+    let mut last_thumb_gen: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     #[cfg(target_os = "android")]
     let mut perm_poll_counter: u32 = 0;
     timer.start(TimerMode::Repeated, std::time::Duration::from_millis(50), move || {
@@ -380,11 +429,24 @@ fn run_app_inner(
                 if tr.scan_id != current_gen {
                     continue;
                 }
+                if tr.scan_id != last_thumb_scan_id {
+                    last_thumb_scan_id = tr.scan_id;
+                    last_thumb_gen.clear();
+                }
+                if let Some(&prev_seq) = last_thumb_gen.get(&tr.path)
+                    && tr.item_gen < prev_seq
+                {
+                    continue;
+                }
+                last_thumb_gen.insert(tr.path.clone(), tr.item_gen);
                 processed += 1;
                 let is_loaded_thumb = matches!(tr.data, ThumbnailData::Loaded(..));
+                let is_evict = matches!(tr.data, ThumbnailData::Evict);
                 let img = match tr.data {
                     ThumbnailData::Loaded(rgba, w, h) => rgba_to_slint_image(&rgba, w, h),
-                    ThumbnailData::Placeholder => placeholder.get_or_init(make_placeholder_image).clone(),
+                    ThumbnailData::Placeholder | ThumbnailData::Evict => {
+                        placeholder.get_or_init(make_placeholder_image).clone()
+                    }
                 };
                 let groups = win.get_similar_images_groups();
                 let mut updated = false;
@@ -413,7 +475,7 @@ fn run_app_inner(
                 }
                 // Keep compare strip thumbnail in sync if Compare overlay is open on this group.
                 let state = win.global::<AppState>();
-                if state.get_compare_visible() {
+                if !is_evict && state.get_compare_visible() {
                     let cmp_images = state.get_compare_images();
                     for ci in 0..cmp_images.row_count() {
                         if let Some(mut citem) = cmp_images.row_data(ci)

@@ -15,14 +15,19 @@ component CompareIconBtn inherits Rectangle {
     in property <bool>   close_btn: false;
     callback clicked;
 
-    width:  52px;
-    height: 44px;
-    border-radius: 10px;
-    background: ta.has-hover && root.enabled
-        ? (root.close_btn ? CediniaColors.compare_close_bg_hover
-          : root.active ? CediniaColors.accent.brighter(0.15) : CediniaColors.bg_surface)
-        : (root.close_btn ? CediniaColors.compare_close_bg
-          : root.active ? CediniaColors.accent_muted : transparent);
+    width:  44px;
+    height: 40px;
+    border-radius: 14px;
+    background: !root.enabled
+        ? transparent
+        : ta.pressed
+            ? (root.close_btn ? CediniaColors.compare_close_bg_hover
+              : root.active ? CediniaColors.accent.darker(0.1) : CediniaColors.divider)
+            : ta.has-hover
+                ? (root.close_btn ? CediniaColors.compare_close_bg_hover
+                  : root.active ? CediniaColors.accent_muted : CediniaColors.bg_elevated)
+                : (root.close_btn ? CediniaColors.compare_close_bg
+                  : root.active ? CediniaColors.accent_muted : transparent);
     animate background { duration: 100ms; }
 
     ta := TouchArea {
@@ -36,10 +41,10 @@ component CompareIconBtn inherits Rectangle {
             ? (root.close_btn ? CediniaColors.compare_close_icon
               : root.active ? CediniaColors.accent_light : CediniaColors.text_secondary)
             : CediniaColors.text_disabled;
-        width:  24px;
-        height: 24px;
-        horizontal-alignment: ImageHorizontalAlignment.center;
-        vertical-alignment:   ImageVerticalAlignment.center;
+        width:  22px;
+        height: 22px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
     }
 }
 
@@ -67,33 +72,21 @@ export component ImageCompareOverlay inherits Rectangle {
         AppState.compare_right_idx >= 0 &&
         AppState.compare_right_idx < AppState.compare_images.length;
 
-    // Compare actual loaded pixel dimensions - avoids false positives from
-    // differing display-string formatting (e.g. empty dims for reference images).
+    // Compare original image dimensions stored in CompareImageData (not resized previews/thumbnails).
     private property <bool> res_mismatch:
-        AppState.compare_left_image.width > 0 &&
-        AppState.compare_right_image.width > 0 &&
-        (AppState.compare_left_image.width  != AppState.compare_right_image.width ||
-         AppState.compare_left_image.height != AppState.compare_right_image.height);
+        left_valid && right_valid &&
+        AppState.compare_images[AppState.compare_left_idx].orig_width > 0 &&
+        AppState.compare_images[AppState.compare_left_idx].orig_height > 0 &&
+        AppState.compare_images[AppState.compare_right_idx].orig_width > 0 &&
+        AppState.compare_images[AppState.compare_right_idx].orig_height > 0 &&
+        (AppState.compare_images[AppState.compare_left_idx].orig_width  != AppState.compare_images[AppState.compare_right_idx].orig_width ||
+         AppState.compare_images[AppState.compare_left_idx].orig_height != AppState.compare_images[AppState.compare_right_idx].orig_height);
 
     background: CediniaColors.bg_primary;
 
-    // Auto-compute diff when loading finishes or images change while in diff mode.
-    property <bool> _loading_watch: AppState.compare_loading;
-    changed _loading_watch => {
-        if (!_loading_watch && compare_mode == CompareMode.Diff) {
-            AppState.compare_compute_diff();
-        }
-    }
-    property <int> _left_watch: AppState.compare_left_idx;
-    changed _left_watch => {
-        if (compare_mode == CompareMode.Diff) { AppState.compare_compute_diff(); }
-    }
-    property <int> _right_watch: AppState.compare_right_idx;
-    changed _right_watch => {
-        if (compare_mode == CompareMode.Diff) { AppState.compare_compute_diff(); }
-    }
-    property <int> _group_watch: AppState.compare_current_group_idx;
-    changed _group_watch => {
+    // Reset zoom/pan on every open_group call (including when ignoring group k opens the next group at index k).
+    property <int> _reset_view_watch: AppState.compare_reset_view_gen;
+    changed _reset_view_watch => {
         root.zoom_level = 1.0;
         root.pan_x = 0px;
         root.pan_y = 0px;
@@ -103,17 +96,17 @@ export component ImageCompareOverlay inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        // Top action bar
+        // Top action bar (MIUIX clean header surface)
         Rectangle {
-            height: 56px;
-            background: CediniaColors.bg_elevated;
+            height: 58px;
+            background: CediniaColors.bg_surface;
 
             HorizontalLayout {
-                padding-left:  6px;
-                padding-right: 6px;
-                padding-top:   6px;
-                padding-bottom: 6px;
-                spacing: 2px;
+                padding-left:  8px;
+                padding-right: 8px;
+                padding-top:   8px;
+                padding-bottom: 8px;
+                spacing: 4px;
 
                 // Prev group (far left)
                 CompareIconBtn {
@@ -133,27 +126,29 @@ export component ImageCompareOverlay inherits Rectangle {
 
                 Rectangle { horizontal-stretch: 1.0; }
 
-                // Ignore current group (left of center compare controls)
-                Rectangle {
-                    width: ignore_lbl.preferred-width + 18px;
-                    height: 44px;
-                    border-radius: 10px;
-                    border-width: 1px;
-                    border-color: CediniaColors.border;
-                    background: ignore_ta.has-hover ? CediniaColors.bg_surface.brighter(0.12) : CediniaColors.bg_surface;
-                    animate background { duration: 100ms; }
+                // Ignore current group
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    Rectangle {
+                        width: ignore_lbl.preferred-width + 22px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: ignore_ta.pressed ? CediniaColors.divider : CediniaColors.bg_elevated;
+                        animate background { duration: 100ms; }
 
-                    ignore_ta := TouchArea {
-                        clicked => { AppState.ignore_similar_group(AppState.compare_current_group_idx); }
-                    }
+                        ignore_ta := TouchArea {
+                            clicked => { AppState.ignore_similar_group(AppState.compare_current_group_idx); }
+                        }
 
-                    ignore_lbl := Text {
-                        text: Translations.ignore_label_text;
-                        color: CediniaColors.text_primary;
-                        font-size: Fonts.caption;
-                        font-weight: Fonts.bold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment: TextVerticalAlignment.center;
+                        ignore_lbl := Text {
+                            text: Translations.ignore_label_text;
+                            color: CediniaColors.text_primary;
+                            font-size: Fonts.caption;
+                            font-weight: Fonts.semibold;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
                     }
                 }
 
@@ -163,7 +158,7 @@ export component ImageCompareOverlay inherits Rectangle {
                     clicked => { AppState.compare_swap(); }
                 }
 
-                // Close / Back (center, blue)
+                // Close / Back (MIUIX soft primary capsule)
                 CompareIconBtn {
                     icon:      @image-url("../../icons/krokiet_compare_back.svg");
                     close_btn: true;
@@ -173,6 +168,8 @@ export component ImageCompareOverlay inherits Rectangle {
                         root.zoom_level = 1.0;
                         root.pan_x = 0px;
                         root.pan_y = 0px;
+                        AppState.compare_diff_active = false;
+                        AppState.compare_diff_failed = false;
                         AppState.compare_close();
                     }
                 }
@@ -194,7 +191,6 @@ export component ImageCompareOverlay inherits Rectangle {
                 }
             }
 
-            // Bottom border
             Rectangle {
                 x: 0; y: parent.height - 1px;
                 width: parent.width; height: 1px;
@@ -316,12 +312,13 @@ export component ImageCompareOverlay inherits Rectangle {
                         TouchArea {
                             clicked => { AppState.compare_toggle_checkbox(AppState.compare_left_idx); }
                         }
-                        Text {
-                            text: AppState.compare_images[AppState.compare_left_idx].checked ? Translations.ok_text : "";
-                            color: CediniaColors.fg_on_accent;
-                            font-size: Fonts.body_lg; font-weight: Fonts.bold;
-                            horizontal-alignment: TextHorizontalAlignment.center;
-                            vertical-alignment:   TextVerticalAlignment.center;
+                        if AppState.compare_images[AppState.compare_left_idx].checked : Image {
+                            source: Icons.check;
+                            colorize: CediniaColors.fg_on_accent;
+                            width: 18px;
+                            height: 18px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
                         }
                     }
                 }
@@ -423,12 +420,13 @@ export component ImageCompareOverlay inherits Rectangle {
                         TouchArea {
                             clicked => { AppState.compare_toggle_checkbox(AppState.compare_right_idx); }
                         }
-                        Text {
-                            text: AppState.compare_images[AppState.compare_right_idx].checked ? Translations.ok_text : "";
-                            color: CediniaColors.fg_on_accent;
-                            font-size: Fonts.body_lg; font-weight: Fonts.bold;
-                            horizontal-alignment: TextHorizontalAlignment.center;
-                            vertical-alignment:   TextVerticalAlignment.center;
+                        if AppState.compare_images[AppState.compare_right_idx].checked : Image {
+                            source: Icons.check;
+                            colorize: CediniaColors.fg_on_accent;
+                            width: 18px;
+                            height: 18px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
                         }
                     }
                 }
@@ -609,7 +607,15 @@ export component ImageCompareOverlay inherits Rectangle {
                         }
                     }
                 }
-                if AppState.compare_diff_image.width == 0: Text {
+                if AppState.compare_diff_failed: Text {
+                    text: Translations.compare_diff_failed_text;
+                    color: CediniaColors.warning;
+                    font-size: Fonts.subtitle;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment:   TextVerticalAlignment.center;
+                    wrap: TextWrap.word-wrap;
+                }
+                if !AppState.compare_diff_failed && AppState.compare_diff_image.width == 0: Text {
                     text: Translations.compare_computing_text;
                     color: CediniaColors.text_disabled;
                     font-size: Fonts.subtitle;
@@ -730,12 +736,11 @@ export component ImageCompareOverlay inherits Rectangle {
             }
         }
 
-        // Mode selector
+        // Mode selector (MIUIX segmented capsule track)
         Rectangle {
-            height: 48px;
-            background: CediniaColors.bg_elevated;
+            height: 54px;
+            background: CediniaColors.bg_surface;
 
-            // Top border
             Rectangle {
                 x: 0; y: 0; width: parent.width; height: 1px;
                 background: CediniaColors.divider;
@@ -743,86 +748,128 @@ export component ImageCompareOverlay inherits Rectangle {
 
             HorizontalLayout {
                 alignment: LayoutAlignment.center;
-                spacing: 6px;
-                padding: 6px;
+                spacing: 8px;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
 
-                // Side-by-side
                 Rectangle {
-                    width: mode_normal_txt.preferred-width + 24px; height: 36px;
-                    border-radius: 8px;
-                    background: compare_mode == CompareMode.Normal ? CediniaColors.accent_muted : (mode_normal_ta.has-hover ? CediniaColors.bg_surface : transparent);
-                    animate background { duration: 100ms; }
-                    mode_normal_ta := TouchArea { clicked => { root.compare_mode = CompareMode.Normal; } }
-                    mode_normal_txt := Text {
-                        text: Translations.compare_mode_normal_text;
-                        color: compare_mode == CompareMode.Normal ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body; font-weight: Fonts.semibold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment:   TextVerticalAlignment.center;
-                    }
-                }
+                    height: 38px;
+                    horizontal-stretch: 1.0;
+                    border-radius: 12px;
+                    background: CediniaColors.bg_elevated;
 
-                // Split
-                Rectangle {
-                    width: mode_split_txt.preferred-width + 24px; height: 36px;
-                    border-radius: 8px;
-                    background: compare_mode == CompareMode.Split ? CediniaColors.accent_muted : (mode_split_ta.has-hover ? CediniaColors.bg_surface : transparent);
-                    animate background { duration: 100ms; }
-                    mode_split_ta := TouchArea { clicked => { root.compare_mode = CompareMode.Split; } }
-                    mode_split_txt := Text {
-                        text: Translations.compare_mode_split_text;
-                        color: compare_mode == CompareMode.Split ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body; font-weight: Fonts.semibold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment:   TextVerticalAlignment.center;
-                    }
-                }
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 2px;
 
-                // Overlay
-                Rectangle {
-                    width: mode_overlay_txt.preferred-width + 24px; height: 36px;
-                    border-radius: 8px;
-                    background: compare_mode == CompareMode.Overlay ? CediniaColors.accent_muted : (mode_overlay_ta.has-hover ? CediniaColors.bg_surface : transparent);
-                    animate background { duration: 100ms; }
-                    mode_overlay_ta := TouchArea { clicked => { root.compare_mode = CompareMode.Overlay; } }
-                    mode_overlay_txt := Text {
-                        text: Translations.compare_mode_overlay_text;
-                        color: compare_mode == CompareMode.Overlay ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body; font-weight: Fonts.semibold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment:   TextVerticalAlignment.center;
-                    }
-                }
-
-                // Diff
-                Rectangle {
-                    width: mode_diff_txt.preferred-width + 20px; height: 36px;
-                    border-radius: 8px;
-                    background: compare_mode == CompareMode.Diff ? CediniaColors.accent_muted : (mode_diff_ta.has-hover ? CediniaColors.bg_surface : transparent);
-                    animate background { duration: 100ms; }
-                    mode_diff_ta := TouchArea {
-                        clicked => {
-                            root.compare_mode = CompareMode.Diff;
-                            if (!AppState.compare_loading) { AppState.compare_compute_diff(); }
+                        // Side-by-side
+                        Rectangle {
+                            horizontal-stretch: 1.0;
+                            border-radius: 9px;
+                            background: compare_mode == CompareMode.Normal ? CediniaColors.bg_surface : transparent;
+                            drop-shadow-blur: compare_mode == CompareMode.Normal ? 6px : 0px;
+                            drop-shadow-offset-y: compare_mode == CompareMode.Normal ? 1px : 0px;
+                            drop-shadow-color: compare_mode == CompareMode.Normal ? CediniaColors.shadow_sm : transparent;
+                            animate background { duration: 120ms; }
+                            mode_normal_ta := TouchArea {
+                                clicked => {
+                                    root.compare_mode = CompareMode.Normal;
+                                    AppState.compare_diff_active = false;
+                                }
+                            }
+                            Text {
+                                text: Translations.compare_mode_normal_text;
+                                color: compare_mode == CompareMode.Normal ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                                font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Normal ? Fonts.bold : Fonts.regular;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment:   TextVerticalAlignment.center;
+                            }
                         }
-                    }
-                    mode_diff_txt := Text {
-                        text: Translations.compare_mode_diff_text;
-                        color: compare_mode == CompareMode.Diff ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body; font-weight: Fonts.semibold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment:   TextVerticalAlignment.center;
+
+                        // Split
+                        Rectangle {
+                            horizontal-stretch: 1.0;
+                            border-radius: 9px;
+                            background: compare_mode == CompareMode.Split ? CediniaColors.bg_surface : transparent;
+                            drop-shadow-blur: compare_mode == CompareMode.Split ? 6px : 0px;
+                            drop-shadow-offset-y: compare_mode == CompareMode.Split ? 1px : 0px;
+                            drop-shadow-color: compare_mode == CompareMode.Split ? CediniaColors.shadow_sm : transparent;
+                            animate background { duration: 120ms; }
+                            mode_split_ta := TouchArea {
+                                clicked => {
+                                    root.compare_mode = CompareMode.Split;
+                                    AppState.compare_diff_active = false;
+                                }
+                            }
+                            Text {
+                                text: Translations.compare_mode_split_text;
+                                color: compare_mode == CompareMode.Split ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                                font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Split ? Fonts.bold : Fonts.regular;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment:   TextVerticalAlignment.center;
+                            }
+                        }
+
+                        // Overlay
+                        Rectangle {
+                            horizontal-stretch: 1.0;
+                            border-radius: 9px;
+                            background: compare_mode == CompareMode.Overlay ? CediniaColors.bg_surface : transparent;
+                            drop-shadow-blur: compare_mode == CompareMode.Overlay ? 6px : 0px;
+                            drop-shadow-offset-y: compare_mode == CompareMode.Overlay ? 1px : 0px;
+                            drop-shadow-color: compare_mode == CompareMode.Overlay ? CediniaColors.shadow_sm : transparent;
+                            animate background { duration: 120ms; }
+                            mode_overlay_ta := TouchArea {
+                                clicked => {
+                                    root.compare_mode = CompareMode.Overlay;
+                                    AppState.compare_diff_active = false;
+                                }
+                            }
+                            Text {
+                                text: Translations.compare_mode_overlay_text;
+                                color: compare_mode == CompareMode.Overlay ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                                font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Overlay ? Fonts.bold : Fonts.regular;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment:   TextVerticalAlignment.center;
+                            }
+                        }
+
+                        // Diff
+                        Rectangle {
+                            horizontal-stretch: 1.0;
+                            border-radius: 9px;
+                            background: compare_mode == CompareMode.Diff ? CediniaColors.bg_surface : transparent;
+                            drop-shadow-blur: compare_mode == CompareMode.Diff ? 6px : 0px;
+                            drop-shadow-offset-y: compare_mode == CompareMode.Diff ? 1px : 0px;
+                            drop-shadow-color: compare_mode == CompareMode.Diff ? CediniaColors.shadow_sm : transparent;
+                            animate background { duration: 120ms; }
+                            mode_diff_ta := TouchArea {
+                                clicked => {
+                                    root.compare_mode = CompareMode.Diff;
+                                    AppState.compare_diff_active = true;
+                                    if (!AppState.compare_loading) { AppState.compare_compute_diff(); }
+                                }
+                            }
+                            Text {
+                                text: Translations.compare_mode_diff_text;
+                                color: compare_mode == CompareMode.Diff ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                                font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Diff ? Fonts.bold : Fonts.regular;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment:   TextVerticalAlignment.center;
+                            }
+                        }
                     }
                 }
 
                 // Synchronized Zoom cycle (1x -> 2x -> 3x -> 1x)
                 Rectangle {
-                    width: 44px; height: 36px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: root.zoom_level > 1.0 ? CediniaColors.accent : CediniaColors.border;
-                    background: root.zoom_level > 1.0 ? CediniaColors.accent_muted : (zoom_ta.has-hover ? CediniaColors.bg_surface : transparent);
-                    animate background { duration: 100ms; }
+                    width: 46px; height: 38px;
+                    horizontal-stretch: 0.0;
+                    border-radius: 12px;
+                    background: root.zoom_level > 1.0 ? CediniaColors.accent_muted : CediniaColors.bg_elevated;
+                    animate background { duration: 120ms; }
                     zoom_ta := TouchArea {
                         clicked => {
                             if (root.zoom_level < 1.5) {
@@ -838,7 +885,7 @@ export component ImageCompareOverlay inherits Rectangle {
                     }
                     Text {
                         text: root.zoom_level < 1.5 ? "1x" : (root.zoom_level < 2.5 ? "2x" : "3x");
-                        color: root.zoom_level > 1.0 ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                        color: root.zoom_level > 1.0 ? CediniaColors.accent_light : CediniaColors.text_primary;
                         font-size: Fonts.caption; font-weight: Fonts.bold;
                         horizontal-alignment: TextHorizontalAlignment.center;
                         vertical-alignment:   TextVerticalAlignment.center;
@@ -849,10 +896,9 @@ export component ImageCompareOverlay inherits Rectangle {
 
         // Thumbnail strip
         Rectangle {
-            height: 118px;
+            height: 122px;
             background: CediniaColors.bg_primary;
 
-            // Top border
             Rectangle {
                 x: 0; y: 0; width: parent.width; height: 1px;
                 background: CediniaColors.divider;
@@ -861,25 +907,25 @@ export component ImageCompareOverlay inherits Rectangle {
             ScrollView {
                 y: 1px;
                 height: parent.height - 1px;
-                content-width: AppState.compare_images.length * 96px + 8px;
+                content-width: AppState.compare_images.length * 98px + 16px;
 
                 HorizontalLayout {
-                    width: AppState.compare_images.length * 96px + 8px;
+                    width: AppState.compare_images.length * 98px + 16px;
                     alignment: LayoutAlignment.start;
-                    spacing: 4px;
-                    padding: 6px;
+                    spacing: 6px;
+                    padding: 8px;
 
                     for img[idx] in AppState.compare_images: VerticalLayout {
                         width: 88px;
-                        spacing: 3px;
+                        spacing: 4px;
 
                         // Thumbnail tile
                         Rectangle {
                             height: 66px;
-                            border-radius: 7px;
-                            border-width: 2px;
+                            border-radius: 10px;
+                            border-width: 2.5px;
                             border-color:
-                                idx == AppState.compare_left_idx  ? CediniaColors.accent_light :
+                                idx == AppState.compare_left_idx  ? CediniaColors.accent :
                                 idx == AppState.compare_right_idx ? CediniaColors.compare_right_mark : transparent;
                             background: CediniaColors.bg_surface;
                             clip: true;
@@ -914,25 +960,32 @@ export component ImageCompareOverlay inherits Rectangle {
                                 }
                             }
 
-                            // Checked badge - coloured dot only at this size
                             if img.checked && !img.is_reference: Rectangle {
                                 x: parent.width - 22px; y: 4px;
                                 width: 18px; height: 18px;
                                 border-radius: 9px;
                                 background: CediniaColors.accent;
+                                Image {
+                                    source: Icons.check;
+                                    colorize: CediniaColors.fg_on_accent;
+                                    width: 11px;
+                                    height: 11px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
                             }
                         }
 
-                        // L / R buttons
+                        // L / R capsule buttons
                         HorizontalLayout {
-                            height: 26px; spacing: 3px;
+                            height: 26px; spacing: 4px;
 
                             Rectangle {
                                 horizontal-stretch: 1.0;
-                                border-radius: 5px;
+                                border-radius: 13px;
                                 background: idx == AppState.compare_left_idx
                                     ? CediniaColors.accent
-                                    : (l_ta.has-hover ? CediniaColors.bg_surface : CediniaColors.bg_surface);
+                                    : CediniaColors.bg_surface;
                                 l_ta := TouchArea {
                                     enabled: idx != AppState.compare_right_idx;
                                     clicked => { AppState.compare_set_left(idx); }
@@ -940,7 +993,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 Text {
                                     text: "L";
                                     color: idx == AppState.compare_left_idx ? CediniaColors.fg_on_accent : CediniaColors.text_secondary;
-                                    font-size: Fonts.body; font-weight: Fonts.bold;
+                                    font-size: Fonts.caption; font-weight: Fonts.bold;
                                     horizontal-alignment: TextHorizontalAlignment.center;
                                     vertical-alignment:   TextVerticalAlignment.center;
                                 }
@@ -948,7 +1001,7 @@ export component ImageCompareOverlay inherits Rectangle {
 
                             Rectangle {
                                 horizontal-stretch: 1.0;
-                                border-radius: 5px;
+                                border-radius: 13px;
                                 background: idx == AppState.compare_right_idx
                                     ? CediniaColors.compare_right_mark
                                     : CediniaColors.bg_surface;
@@ -959,7 +1012,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 Text {
                                     text: "R";
                                     color: idx == AppState.compare_right_idx ? CediniaColors.fg_on_accent : CediniaColors.text_secondary;
-                                    font-size: Fonts.body; font-weight: Fonts.bold;
+                                    font-size: Fonts.caption; font-weight: Fonts.bold;
                                     horizontal-alignment: TextHorizontalAlignment.center;
                                     vertical-alignment:   TextVerticalAlignment.center;
                                 }
@@ -979,9 +1032,10 @@ export component ImageCompareOverlay inherits Rectangle {
         z: 100;
         strong_scrim: true;
         dismissible: false;
-        card_max_width: 280px;
+        card_max_width: 300px;
+        card_radius: 24px;
         card_spacing: 12px;
-        shadow_blur: 20px;
+        shadow_blur: 32px;
         shadow_color: CediniaColors.shadow_lg;
 
         Text {
@@ -989,7 +1043,7 @@ export component ImageCompareOverlay inherits Rectangle {
                 ? Translations.compare_cancelling_text
                 : Translations.compare_loading_text;
             color: CediniaColors.text_primary;
-            font-size: Fonts.label_lg; font-weight: Fonts.semibold;
+            font-size: Fonts.title; font-weight: Fonts.bold;
             horizontal-alignment: TextHorizontalAlignment.center;
         }
         Text {
@@ -999,17 +1053,18 @@ export component ImageCompareOverlay inherits Rectangle {
             horizontal-alignment: TextHorizontalAlignment.center;
         }
         Rectangle {
-            height: 40px;
-            border-radius: 8px;
-            background: cancel_ta.has-hover ? CediniaColors.bg_surface.brighter(0.1) : CediniaColors.bg_surface;
+            height: 44px;
+            border-radius: 14px;
+            background: cancel_ta.pressed ? CediniaColors.divider : CediniaColors.bg_elevated;
             cancel_ta := TouchArea {
                 enabled: !AppState.compare_cancelling;
                 clicked => { AppState.compare_cancel_load(); }
             }
             Text {
                 text: Translations.cancel_text;
-                color: AppState.compare_cancelling ? CediniaColors.text_disabled : CediniaColors.text_secondary;
+                color: AppState.compare_cancelling ? CediniaColors.text_disabled : CediniaColors.text_primary;
                 font-size: Fonts.subtitle;
+                font-weight: Fonts.semibold;
                 horizontal-alignment: TextHorizontalAlignment.center;
                 vertical-alignment:   TextVerticalAlignment.center;
             }

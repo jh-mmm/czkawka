@@ -224,9 +224,14 @@ impl SimilarImages {
             }
         }
     }
+    /// Takes retained per-path hashes (primary hash at index 0) for surviving similar-image groups
+    /// so UI callers can recompute distances when a group anchor is deleted later.
+    pub fn take_group_hashes(&mut self) -> HashMap<PathBuf, Vec<Vec<u8>>> {
+        std::mem::take(&mut self.group_hashes)
+    }
 }
 
-pub(crate) fn min_symmetric_hash_distance(a_hashes: &[ImHash], b_hashes: &[ImHash]) -> u32 {
+pub fn min_symmetric_hash_distance(a_hashes: &[Vec<u8>], b_hashes: &[Vec<u8>]) -> u32 {
     let (Some(a_primary), Some(b_primary)) = (a_hashes.first(), b_hashes.first()) else {
         return u32::MAX;
     };

@@ -2,93 +2,93 @@ import { GeneralSettings } from "app_state.slint";
 
 export global CediniaColors {
 
-    // Background
-    out property <color> bg_primary:  GeneralSettings.use_dark_theme ? #0d0d0d : #f2efe8;
-    out property <color> bg_surface:  GeneralSettings.use_dark_theme ? #1a1a1a : #e8e4db;
-    out property <color> bg_elevated: GeneralSettings.use_dark_theme ? #252525 : #ddd9d0;
-    out property <color> bg_card:     GeneralSettings.use_dark_theme ? #1e1e1e : #e5e1d8;
+    // MIUIX (HyperOS) Background & Surface Hierarchy
+    out property <color> bg_primary:  GeneralSettings.use_dark_theme ? #000000 : #f7f7f7;
+    out property <color> bg_surface:  GeneralSettings.use_dark_theme ? #1c1c1e : #ffffff;
+    out property <color> bg_elevated: GeneralSettings.use_dark_theme ? #2c2c2e : #f0f0f3;
+    out property <color> bg_card:     GeneralSettings.use_dark_theme ? #1c1c1e : #ffffff;
+    out property <color> bg_dialog:   GeneralSettings.use_dark_theme ? #242426 : #ffffff;
 
-    // Accent (gold/amber - kept identical in both modes)
-    out property <color> accent:       #c8960c;
-    out property <color> accent_light: GeneralSettings.use_dark_theme ? #f0b429 : #7a5000;
-    out property <color> accent_muted: GeneralSettings.use_dark_theme ? #7a5900 : #f0d884;
+    // MIUIX Primary Accent (HyperOS Blue)
+    out property <color> accent:       GeneralSettings.use_dark_theme ? #277af7 : #3482ff;
+    out property <color> accent_light: GeneralSettings.use_dark_theme ? #5aa0ff : #1e66db;
+    out property <color> accent_muted: GeneralSettings.use_dark_theme ? #172b4a : #e8f1ff;
 
-    // Text
-    out property <color> text_primary:   GeneralSettings.use_dark_theme ? #f0ece0 : #1a1208;
-    out property <color> text_secondary: GeneralSettings.use_dark_theme ? #a89878 : #5a4428;
-    out property <color> text_disabled:  GeneralSettings.use_dark_theme ? #787068 : #908878;
+    // Text Hierarchy
+    out property <color> text_primary:   GeneralSettings.use_dark_theme ? #f2f2f7 : #1a1a1c;
+    out property <color> text_secondary: GeneralSettings.use_dark_theme ? #9a9aa2 : #66666c;
+    out property <color> text_disabled:  GeneralSettings.use_dark_theme ? #636368 : #99999f;
 
-    // Status
-    out property <color> success: GeneralSettings.use_dark_theme ? #4caf50 : #2a7d2e;
-    out property <color> warning: GeneralSettings.use_dark_theme ? #ff9800 : #bf5600;
-    out property <color> danger:  GeneralSettings.use_dark_theme ? #f44336 : #c62828;
+    // Semantic Status (HyperOS Palette)
+    out property <color> success:      GeneralSettings.use_dark_theme ? #28c76f : #1fb362;
+    out property <color> warning:      GeneralSettings.use_dark_theme ? #ffa033 : #f5820d;
+    out property <color> danger:       GeneralSettings.use_dark_theme ? #ff574d : #f03d33;
+    out property <color> danger_muted: GeneralSettings.use_dark_theme ? #3d1c1a : #fdecea;
 
-    // UI elements
-    out property <color> divider: GeneralSettings.use_dark_theme ? #333333 : #ccc6b8;
-    out property <color> border:  GeneralSettings.use_dark_theme ? #3a3a3a : #c0baa8;
-    out property <color> ripple:  GeneralSettings.use_dark_theme ? #c8960c40 : #c8960c28;
+    // UI Elements & Subtle Separators
+    out property <color> divider: GeneralSettings.use_dark_theme ? #2c2c2e : #e6e6eb;
+    out property <color> border:  GeneralSettings.use_dark_theme ? #323236 : #e2e2e8;
+    out property <color> ripple:  GeneralSettings.use_dark_theme ? #ffffff18 : #0000000d;
 
-    // Row colors
-    out property <color> row_normal:   GeneralSettings.use_dark_theme ? #1a1a1a : #e8e4db;
-    out property <color> row_alt:      GeneralSettings.use_dark_theme ? #202020 : #e2ddd4;
-    out property <color> row_selected: GeneralSettings.use_dark_theme ? #3a2e00 : #f5e898;
-    out property <color> row_header:   GeneralSettings.use_dark_theme ? #111111 : #f0ece4;
+    // List Row Colors (clean HyperOS uniform cards + soft selection tint)
+    out property <color> row_normal:   GeneralSettings.use_dark_theme ? #1c1c1e : #ffffff;
+    out property <color> row_alt:      GeneralSettings.use_dark_theme ? #1c1c1e : #ffffff;
+    out property <color> row_selected: GeneralSettings.use_dark_theme ? #132540 : #eef4ff;
+    out property <color> row_header:   GeneralSettings.use_dark_theme ? #000000 : #f7f7f7;
 
-    // Navigation
-    out property <color> nav_bg:       GeneralSettings.use_dark_theme ? #111111 : #d8d4cb;
-    out property <color> nav_active:   #c8960c;
-    out property <color> nav_inactive: GeneralSettings.use_dark_theme ? #606060 : #908878;
+    // Navigation Bar
+    out property <color> nav_bg:       GeneralSettings.use_dark_theme ? #0e0e10 : #fafafa;
+    out property <color> nav_active:   GeneralSettings.use_dark_theme ? #4a93ff : #3482ff;
+    out property <color> nav_inactive: GeneralSettings.use_dark_theme ? #78787e : #8a8a90;
 
-    // Foreground on coloured buttons
-    out property <color> fg_on_accent:          #000000;   // black text on gold/bright buttons
-    out property <color> fg_on_accent_disabled: #00000066; // dimmed black text on accent when disabled
-    out property <color> fg_on_danger:          #ffffff;   // white text on red danger buttons
+    // Foreground on Coloured Buttons
+    out property <color> fg_on_accent:          #ffffff;
+    out property <color> fg_on_accent_disabled: #ffffff80;
+    out property <color> fg_on_danger:          #ffffff;
 
     // Scrims (modal / overlay dimming)
-    out property <color> scrim:        #00000099;
-    out property <color> scrim_strong: #000000bb;
+    out property <color> scrim:        GeneralSettings.use_dark_theme ? #00000080 : #00000055;
+    out property <color> scrim_strong: GeneralSettings.use_dark_theme ? #000000a8 : #00000078;
 
-    // Drop shadows
-    out property <color> shadow_sm: #00000066;
-    out property <color> shadow_md: #00000088;
-    out property <color> shadow_lg: #000000aa;
-    out property <color> shadow_xl: #000000cc;
+    // Drop Shadows (lighter, softer HyperOS elevation)
+    out property <color> shadow_sm: GeneralSettings.use_dark_theme ? #00000040 : #00000010;
+    out property <color> shadow_md: GeneralSettings.use_dark_theme ? #00000060 : #0000001a;
+    out property <color> shadow_lg: GeneralSettings.use_dark_theme ? #00000080 : #00000024;
+    out property <color> shadow_xl: GeneralSettings.use_dark_theme ? #000000a0 : #00000030;
 
-    // Image viewer
-    // Kept dark in both modes so images look good regardless of UI theme.
-    out property <color> image_viewer_bg: GeneralSettings.use_dark_theme ? #0d0d0d : #1a1a1a;
-    // Split-mode divider line - must be visible on top of any image content.
-    out property <color> split_line:      GeneralSettings.use_dark_theme ? #ffffffaa : #000000aa;
-    // Pressed overlay for gallery tiles.
-    out property <color> tile_press:      GeneralSettings.use_dark_theme ? #ffffff22 : #00000022;
+    // Image Viewer
+    out property <color> image_viewer_bg: GeneralSettings.use_dark_theme ? #000000 : #121214;
+    out property <color> split_line:      #ffffffcc;
+    out property <color> tile_press:      GeneralSettings.use_dark_theme ? #ffffff22 : #00000018;
 
-    // Compare view
-    out property <color> compare_close_bg:       #2a4a6a;
-    out property <color> compare_close_bg_hover: #3a6a9a;
-    out property <color> compare_close_icon:     #8ac4e8;
-    out property <color> compare_right_mark:     #ff7755;
-    out property <color> compare_warn_banner:    #ff880033;
-    out property <color> compare_diff_bg:        #000000;   // always black for diff
+    // Compare View
+    out property <color> compare_close_bg:       GeneralSettings.use_dark_theme ? #2c2c2e : #e8f1ff;
+    out property <color> compare_close_bg_hover: GeneralSettings.use_dark_theme ? #3a3a3e : #d4e6ff;
+    out property <color> compare_close_icon:     GeneralSettings.use_dark_theme ? #5aa0ff : #1e66db;
+    out property <color> compare_right_mark:     #ff6b4a;
+    out property <color> compare_warn_banner:    #ff950026;
+    out property <color> compare_diff_bg:        #000000;
 
-    // Component constants
+    // Component Constants
     out property <color> toggle_knob:      #ffffff;
-    out property <color> reference_border: #4488ff;
+    out property <color> toggle_track_off: GeneralSettings.use_dark_theme ? #3a3a3e : #e2e2e7;
+    out property <color> reference_border: GeneralSettings.use_dark_theme ? #28c76f : #1fb362;
 
-    // Tool card icon circle
-    out property <float> tool_icon_circle_alpha: GeneralSettings.use_dark_theme ? 0.15 : 0.58;
+    // Tool Card Squircle Icon Backdrop Alpha
+    out property <float> tool_icon_circle_alpha: GeneralSettings.use_dark_theme ? 0.18 : 0.12;
 
-    // Tool card accent colours
-    out property <color> tool_empty_folders: #ff9800;   // orange
-    out property <color> tool_similar_imgs:  #9c27b0;   // purple
-    out property <color> tool_empty_files:   #607d8b;   // blue-gray
-    out property <color> tool_temp_files:    #795548;   // brown
-    out property <color> tool_big_files:     #f44336;   // red
-    out property <color> tool_broken_files:  #e91e63;   // pink
-    out property <color> tool_bad_ext:       #009688;   // teal
-    out property <color> tool_same_music:    #3f51b5;   // indigo
-    out property <color> tool_bad_names:     #ff5722;   // deep orange
-    out property <color> tool_exif:          #00bcd4;   // cyan
-    out property <color> tool_similar_videos: #4db6ac;  // teal-light
-    out property <color> tool_disk_usage:    #2196f3;   // blue
-    out property <color> tool_file_search:   #00bcd4;   // cyan
+    // Refined HyperOS Tool Accent Palette
+    out property <color> tool_empty_folders:  #ff9500;   // warm orange
+    out property <color> tool_similar_imgs:   #a259ff;   // violet
+    out property <color> tool_empty_files:    #6b7f96;   // slate blue
+    out property <color> tool_temp_files:     #8f6e5d;   // warm brown
+    out property <color> tool_big_files:      #f2493d;   // coral red
+    out property <color> tool_broken_files:   #f04c8a;   // rose pink
+    out property <color> tool_bad_ext:        #00a896;   // jade teal
+    out property <color> tool_same_music:     #5865f2;   // indigo
+    out property <color> tool_bad_names:      #ff6b35;   // tangerine
+    out property <color> tool_exif:           #00b4d8;   // sky cyan
+    out property <color> tool_similar_videos: #2ec4b6;   // aqua teal
+    out property <color> tool_disk_usage:     #3482ff;   // HyperOS blue
+    out property <color> tool_file_search:    #17b2e6;   // bright cyan
 }

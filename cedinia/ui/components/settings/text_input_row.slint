@@ -7,41 +7,39 @@ export component TextInputRow {
     in property <string> placeholder: "";
     in-out property <string> value;
 
-    // Height driven by content so long extension lists wrap naturally.
     height: content_vl.preferred-height;
 
     Rectangle {
-        background: CediniaColors.bg_surface;
+        background: transparent;
 
         content_vl := VerticalLayout {
             padding-left: 16px;
             padding-right: 16px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 4px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
 
             Text {
                 text: root.label;
-                color: CediniaColors.text_secondary;
-                font-size: Fonts.caption;
-                font-weight: Fonts.semibold;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.body_lg;
+                font-weight: Fonts.regular;
                 wrap: word-wrap;
             }
 
             inp_box := Rectangle {
-                // Grows with content; minimum keeps single-line fields tidy.
-                height: max(36px, inp.preferred-height + 16px);
-                border-radius: 6px;
+                height: max(40px, inp.preferred-height + 20px);
+                border-radius: 12px;
                 background: CediniaColors.bg_elevated;
-                border-width: 1px;
-                border-color: inp.has-focus ? CediniaColors.accent : CediniaColors.divider;
+                border-width: inp.has-focus ? 1.5px : 0px;
+                border-color: CediniaColors.accent;
                 animate border-color { duration: 120ms; }
 
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
 
                     inp := TextInput {
                         text <=> root.value;
@@ -55,9 +53,9 @@ export component TextInputRow {
                 }
 
                 if inp.text == "" && !inp.has-focus : Text {
-                    x: 10px;
-                    y: 8px;
-                    width: parent.width - 20px;
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
                     text: root.placeholder;
                     color: CediniaColors.text_disabled;
                     font-size: Fonts.body_lg;

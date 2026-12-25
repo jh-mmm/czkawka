@@ -7,16 +7,23 @@ export component TouchButton {
     in property <color>   bg:       CediniaColors.accent;
     in property <color>   fg:       CediniaColors.fg_on_accent;
     in property <bool>    enabled:  true;
-    in property <length>  min_h:    52px;
+    in property <length>  min_h:    48px;
+    in property <length>  radius:   14px;
     callback clicked;
 
-    height: max(min_h, txt.preferred-height + 24px);
-    min-width: txt.preferred-width + 32px;
+    height: max(min_h, txt.preferred-height + 16px);
+    min-width: root.icon.width > 0 ? max(40px, root.min_h) : txt.preferred-width + 28px;
 
     Rectangle {
-        border-radius: 8px;
-        background: ta.has-hover && root.enabled ? root.bg.brighter(0.15) : root.enabled ? root.bg : CediniaColors.bg_elevated;
-        animate background { duration: 120ms; }
+        border-radius: root.radius;
+        background: !root.enabled
+            ? CediniaColors.bg_elevated
+            : ta.pressed
+                ? root.bg.darker(0.08)
+                : ta.has-hover
+                    ? root.bg.brighter(0.06)
+                    : root.bg;
+        animate background { duration: 100ms; }
 
         ta := TouchArea {
             enabled: root.enabled;
@@ -26,8 +33,8 @@ export component TouchButton {
         if root.icon.width > 0 : Image {
             source: root.icon;
             colorize: root.enabled ? root.fg : CediniaColors.text_disabled;
-            width: 22px;
-            height: 22px;
+            width: 20px;
+            height: 20px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
         }
@@ -35,7 +42,7 @@ export component TouchButton {
             visible: root.icon.width == 0;
             text: root.label;
             color: root.enabled ? root.fg : CediniaColors.text_disabled;
-            font-size: Fonts.title;
+            font-size: root.min_h <= 38px ? Fonts.body : Fonts.subtitle;
             font-weight: Fonts.semibold;
             horizontal-alignment: center;
             vertical-alignment: center;

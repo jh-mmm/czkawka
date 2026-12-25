@@ -16,6 +16,19 @@ import { ToolGroupHeader } from "../components/settings/tool_group_header.slint"
 import { DiagConfirm, SettingsTab } from "../globals/common.slint";
 import { Translations } from "../globals/translations.slint";
 
+// MIUIX Grouped Settings Card Container
+component SettingsCard inherits Rectangle {
+    border-radius: 18px;
+    background: CediniaColors.bg_card;
+    height: card_vl.preferred-height;
+    clip: true;
+
+    card_vl := VerticalLayout {
+        spacing: 0px;
+        @children
+    }
+}
+
 export component SettingsScreen {
 
     if diag_confirm_action != DiagConfirm.None : ScrimDialog {
@@ -23,7 +36,7 @@ export component SettingsScreen {
         width: root.width;
         height: root.height;
         z: 100;
-        bordered: true;
+        bordered: false;
         dismissed => { diag_confirm_action = DiagConfirm.None; }
 
         Text {
@@ -34,25 +47,29 @@ export component SettingsScreen {
                     : Translations.diag_confirm_clear_cache_text;
             color: CediniaColors.text_primary;
             font-size: Fonts.title;
-            font-weight: Fonts.semibold;
+            font-weight: Fonts.bold;
             horizontal-alignment: TextHorizontalAlignment.center;
             wrap: word-wrap;
         }
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: 10px;
 
             TouchButton {
                 label: Translations.cancel_text;
                 horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
                 bg: CediniaColors.bg_elevated;
-                fg: CediniaColors.text_secondary;
+                fg: CediniaColors.text_primary;
                 clicked => { diag_confirm_action = DiagConfirm.None; }
             }
 
             TouchButton {
                 label: Translations.ok_text;
                 horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
                 bg: CediniaColors.danger;
                 fg: CediniaColors.fg_on_danger;
                 clicked => {
@@ -74,21 +91,21 @@ export component SettingsScreen {
         width: root.width;
         height: root.height;
         z: 100;
-        bordered: true;
+        bordered: false;
         dismissed => { AppState.collect_test_done = false; }
 
         Text {
             text: Translations.collect_test_title_text;
-            color: CediniaColors.accent_light;
+            color: CediniaColors.text_primary;
             font-size: Fonts.title_lg;
             font-weight: Fonts.bold;
             horizontal-alignment: TextHorizontalAlignment.center;
         }
 
-        Rectangle { height: 1px; background: CediniaColors.divider; }
+        Divider {}
 
         GridLayout {
-            spacing: 8px;
+            spacing: 10px;
             Row {
                 Text { text: Translations.collect_test_volumes_text; color: CediniaColors.text_secondary; font-size: Fonts.subtitle; }
                 Text { text: AppState.collect_test_result.volumes; color: CediniaColors.text_primary; font-size: Fonts.subtitle; font-weight: Fonts.bold; horizontal-alignment: TextHorizontalAlignment.right; }
@@ -103,12 +120,14 @@ export component SettingsScreen {
             }
             Row {
                 Text { text: Translations.collect_test_time_text; color: CediniaColors.text_secondary; font-size: Fonts.subtitle; }
-                Text { text: AppState.collect_test_result.elapsed_time; color: CediniaColors.text_primary; font-size: Fonts.subtitle; font-weight: Fonts.bold; horizontal-alignment: TextHorizontalAlignment.right; }
+                Text { text: AppState.collect_test_result.elapsed_time; color: CediniaColors.accent_light; font-size: Fonts.subtitle; font-weight: Fonts.bold; horizontal-alignment: TextHorizontalAlignment.right; }
             }
         }
 
         TouchButton {
             label: Translations.ok_text;
+            min_h: 48px;
+            radius: 14px;
             bg: CediniaColors.accent;
             fg: CediniaColors.fg_on_accent;
             clicked => { AppState.collect_test_done = false; }
@@ -120,18 +139,18 @@ export component SettingsScreen {
         width: root.width;
         height: root.height;
         z: 100;
-        bordered: true;
+        bordered: false;
         dismissed => { AppState.log_export_done = false; }
 
         Text {
             text: Translations.logs_export_title_text;
-            color: AppState.log_export_ok ? CediniaColors.accent_light : CediniaColors.danger;
+            color: AppState.log_export_ok ? CediniaColors.text_primary : CediniaColors.danger;
             font-size: Fonts.title_lg;
             font-weight: Fonts.bold;
             horizontal-alignment: TextHorizontalAlignment.center;
         }
 
-        Rectangle { height: 1px; background: CediniaColors.divider; }
+        Divider {}
 
         Text {
             text: AppState.log_export_ok ? Translations.logs_export_saved_text : Translations.logs_export_failed_text;
@@ -151,19 +170,23 @@ export component SettingsScreen {
         }
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: 10px;
 
             if AppState.log_export_ok : TouchButton {
                 label: Translations.diagnostics_open_cache_folder_text;
                 horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
                 bg: CediniaColors.bg_elevated;
-                fg: CediniaColors.text_secondary;
+                fg: CediniaColors.text_primary;
                 clicked => { AppState.open_parent_folder(AppState.log_export_result); }
             }
 
             TouchButton {
                 label: Translations.ok_text;
                 horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
                 bg: CediniaColors.accent;
                 fg: CediniaColors.fg_on_accent;
                 clicked => { AppState.log_export_done = false; }
@@ -171,10 +194,8 @@ export component SettingsScreen {
         }
     }
 
-
     property <SettingsTab> active_tab: SettingsTab.General;
     property <DiagConfirm> diag_confirm_action: DiagConfirm.None;
-
 
     changed active_tab => {
         if (active_tab == SettingsTab.Diagnostics && !AppState.diag_refresh_running) {
@@ -185,79 +206,91 @@ export component SettingsScreen {
     VerticalLayout {
         spacing: 0px;
 
-
+        // MIUIX Segmented Pill Tab Switcher
         Rectangle {
-            height: 44px;
-            background: CediniaColors.bg_surface;
-            border-width: 1px;
-            border-color: CediniaColors.divider;
+            height: 52px;
+            background: CediniaColors.bg_primary;
 
-            HorizontalLayout {
-                spacing: 0px;
-                alignment: LayoutAlignment.stretch;
+            Rectangle {
+                x: 12px;
+                y: 6px;
+                width: max(0px, parent.width - 24px);
+                height: 40px;
+                border-radius: 12px;
+                background: CediniaColors.bg_elevated;
 
-                for tab_info in [
-                    { label: Translations.settings_tab_general_text,      tab: SettingsTab.General      },
-                    { label: Translations.settings_tab_tools_text,         tab: SettingsTab.Tools        },
-                    { label: Translations.settings_tab_diagnostics_text,   tab: SettingsTab.Diagnostics  },
-                ] : Rectangle {
-                    horizontal-stretch: 1.0;
-                    background: transparent;
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 2px;
+                    alignment: LayoutAlignment.stretch;
 
-                    TouchArea {
-                        clicked => { active_tab = tab_info.tab; }
-                    }
+                    for tab_info in [
+                        { label: Translations.settings_tab_general_text,      tab: SettingsTab.General      },
+                        { label: Translations.settings_tab_tools_text,         tab: SettingsTab.Tools        },
+                        { label: Translations.settings_tab_diagnostics_text,   tab: SettingsTab.Diagnostics  },
+                    ] : Rectangle {
+                        horizontal-stretch: 1.0;
+                        border-radius: 9px;
+                        background: active_tab == tab_info.tab ? CediniaColors.bg_surface : transparent;
+                        drop-shadow-blur: active_tab == tab_info.tab ? 6px : 0px;
+                        drop-shadow-offset-y: active_tab == tab_info.tab ? 1px : 0px;
+                        drop-shadow-color: active_tab == tab_info.tab ? CediniaColors.shadow_sm : transparent;
+                        animate background { duration: 150ms; }
 
-                    VerticalLayout {
-                        Rectangle { vertical-stretch: 1.0; }
-                        Rectangle {
-                            height: 3px;
-                            background: active_tab == tab_info.tab ? CediniaColors.accent : transparent;
-                            animate background { duration: 150ms; }
+                        TouchArea {
+                            clicked => { active_tab = tab_info.tab; }
                         }
-                    }
 
-                    Text {
-                        text: tab_info.label;
-                        color: active_tab == tab_info.tab ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body_lg;
-                        font-weight: active_tab == tab_info.tab ? Fonts.bold : Fonts.regular;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment: TextVerticalAlignment.center;
-                        animate color { duration: 150ms; }
+                        Text {
+                            text: tab_info.label;
+                            color: active_tab == tab_info.tab ? CediniaColors.text_primary : CediniaColors.text_secondary;
+                            font-size: Fonts.body;
+                            font-weight: active_tab == tab_info.tab ? Fonts.bold : Fonts.regular;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                            overflow: elide;
+                            animate color { duration: 150ms; }
+                        }
                     }
                 }
             }
         }
 
-
         if active_tab == SettingsTab.General && AppState.system_notifications_blocked : Rectangle {
-            height: 52px;
-            background: CediniaColors.warning.with-alpha(0.12);
-            border-width: 1px;
-            border-color: CediniaColors.warning.with-alpha(0.5);
+            height: 60px;
+            background: CediniaColors.bg_primary;
 
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 12px;
-                spacing: 8px;
+            Rectangle {
+                x: 12px;
+                y: 4px;
+                width: max(0px, parent.width - 24px);
+                height: max(0px, parent.height - 8px);
+                border-radius: 16px;
+                background: CediniaColors.warning.with-alpha(0.12);
 
-                IconLabel {
-                    icon: Icons.bell;
-                    text: Translations.notifications_disabled_banner_text;
-                    color: CediniaColors.warning;
-                    font_size: Fonts.body_lg;
-                    font_weight: Fonts.semibold;
-                    horizontal-stretch: 1.0;
-                }
-                VerticalLayout {
-                    alignment: LayoutAlignment.center;
-                    TouchButton {
-                        label: Translations.notifications_enable_button_text;
-                        bg: CediniaColors.warning;
-                        fg: CediniaColors.fg_on_accent;
-                        min_h: 36px;
-                        clicked => { AppState.open_notification_settings(); }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 10px;
+
+                    IconLabel {
+                        icon: Icons.bell;
+                        text: Translations.notifications_disabled_banner_text;
+                        color: CediniaColors.warning;
+                        font-size: Fonts.body;
+                        font-weight: Fonts.semibold;
+                        horizontal-stretch: 1.0;
+                    }
+                    VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        TouchButton {
+                            label: Translations.notifications_enable_button_text;
+                            bg: CediniaColors.warning;
+                            fg: CediniaColors.fg_on_accent;
+                            min_h: 34px;
+                            radius: 17px;
+                            clicked => { AppState.open_notification_settings(); }
+                        }
                     }
                 }
             }
@@ -268,691 +301,698 @@ export component SettingsScreen {
             content-height: max(tab_content.preferred-height, self.height);
 
             tab_content := VerticalLayout {
-                spacing: 0px;
-
+                width: parent.width;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-bottom: 20px;
+                spacing: 4px;
 
                 if active_tab == SettingsTab.General : VerticalLayout {
-                    spacing: 0px;
+                    spacing: 4px;
 
                     CategoryLabel { label: Translations.settings_scan_label_text; }
 
-                    ToggleRow {
-                        label: Translations.settings_use_cache_text;
-                        description: Translations.settings_use_cache_desc_text;
-                        value <=> GeneralSettings.use_cache;
+                    SettingsCard {
+                        ToggleRow {
+                            label: Translations.settings_use_cache_text;
+                            description: Translations.settings_use_cache_desc_text;
+                            value <=> GeneralSettings.use_cache;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow {
+                            label: Translations.settings_ignore_hidden_text;
+                            description: Translations.settings_ignore_hidden_desc_text;
+                            value <=> GeneralSettings.ignore_hidden;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow {
+                            label: Translations.settings_show_notification_text;
+                            description: Translations.settings_show_notification_desc_text;
+                            value <=> GeneralSettings.show_notification;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow {
+                            label: Translations.settings_notify_only_background_text;
+                            description: Translations.settings_notify_only_background_desc_text;
+                            value <=> GeneralSettings.notify_only_background;
+                            enabled: GeneralSettings.show_notification;
+                        }
                     }
-                    Divider {}
-                    ToggleRow {
-                        label: Translations.settings_ignore_hidden_text;
-                        description: Translations.settings_ignore_hidden_desc_text;
-                        value <=> GeneralSettings.ignore_hidden;
-                    }
-                    Divider {}
-                    ToggleRow {
-                        label: Translations.settings_show_notification_text;
-                        description: Translations.settings_show_notification_desc_text;
-                        value <=> GeneralSettings.show_notification;
-                    }
-                    Divider {}
-                    ToggleRow {
-                        label: Translations.settings_notify_only_background_text;
-                        description: Translations.settings_notify_only_background_desc_text;
-                        value <=> GeneralSettings.notify_only_background;
-                        enabled: GeneralSettings.show_notification;
-                    }
-                    Divider {}
 
                     CategoryLabel { label: Translations.settings_filters_label_text; }
 
-                    SegmentRow {
-                        label: Translations.settings_min_file_size_text;
-                        options: GeneralSettings.min_file_size_options;
-                        selected <=> GeneralSettings.min_file_size_idx;
+                    SettingsCard {
+                        SegmentRow {
+                            label: Translations.settings_min_file_size_text;
+                            options: GeneralSettings.min_file_size_options;
+                            selected <=> GeneralSettings.min_file_size_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        SegmentRow {
+                            label: Translations.settings_max_file_size_text;
+                            options: GeneralSettings.max_file_size_options;
+                            selected <=> GeneralSettings.max_file_size_idx;
+                        }
                     }
-                    Divider {}
-
-                    SegmentRow {
-                        label: Translations.settings_max_file_size_text;
-                        options: GeneralSettings.max_file_size_options;
-                        selected <=> GeneralSettings.max_file_size_idx;
-                    }
-                    Divider {}
 
                     CategoryLabel { label: "LANGUAGE / JĘZYK"; } // This should not be translated
 
-                    DropdownRow {
-                        options: GeneralSettings.language_options;
-                        selected <=> GeneralSettings.language_idx;
-                        changed_selection(not_used) => { AppState.apply_language_change(); }
+                    SettingsCard {
+                        DropdownRow {
+                            options: GeneralSettings.language_options;
+                            selected <=> GeneralSettings.language_idx;
+                            changed_selection(not_used) => { AppState.apply_language_change(); }
+                        }
                     }
-                    Divider {}
 
                     CategoryLabel { label: Translations.settings_appearance_label_text; }
 
-                    ToggleRow {
-                        label: Translations.settings_dark_theme_text;
-                        description: Translations.settings_dark_theme_desc_text;
-                        value <=> GeneralSettings.use_dark_theme;
+                    SettingsCard {
+                        ToggleRow {
+                            label: Translations.settings_dark_theme_text;
+                            description: Translations.settings_dark_theme_desc_text;
+                            value <=> GeneralSettings.use_dark_theme;
+                        }
                     }
-                    Divider {}
 
                     CategoryLabel { label: Translations.settings_common_label_text; }
 
-                    TextInputRow {
-                        label: Translations.settings_excluded_items_text;
-                        placeholder: Translations.settings_excluded_items_placeholder_text;
-                        value <=> GeneralSettings.excluded_items;
+                    SettingsCard {
+                        TextInputRow {
+                            label: Translations.settings_excluded_items_text;
+                            placeholder: Translations.settings_excluded_items_placeholder_text;
+                            value <=> GeneralSettings.excluded_items;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        TextInputRow {
+                            label: Translations.settings_allowed_extensions_text;
+                            placeholder: Translations.settings_allowed_extensions_placeholder_text;
+                            value <=> GeneralSettings.allowed_extensions;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        TextInputRow {
+                            label: Translations.settings_excluded_extensions_text;
+                            placeholder: Translations.settings_excluded_extensions_placeholder_text;
+                            value <=> GeneralSettings.excluded_extensions;
+                        }
                     }
-                    Divider {}
-
-                    TextInputRow {
-                        label: Translations.settings_allowed_extensions_text;
-                        placeholder: Translations.settings_allowed_extensions_placeholder_text;
-                        value <=> GeneralSettings.allowed_extensions;
-                    }
-                    Divider {}
-
-                    TextInputRow {
-                        label: Translations.settings_excluded_extensions_text;
-                        placeholder: Translations.settings_excluded_extensions_placeholder_text;
-                        value <=> GeneralSettings.excluded_extensions;
-                    }
-                    Divider {}
                 }
-
 
                 if active_tab == SettingsTab.Tools : VerticalLayout {
-                    spacing: 0px;
+                    spacing: 4px;
 
-
-                    ToolGroupHeader { label: Translations.settings_duplicates_header_text; icon: Icons.folder_open; }
-
-                    SegmentRow {
-                        label: Translations.settings_check_method_text;
-                        options: DuplicateSettings.check_method_options;
-                        selected <=> DuplicateSettings.check_method;
+                    ToolGroupHeader { label: Translations.settings_duplicates_header_text; icon: Icons.folder_open; icon_color: CediniaColors.accent; }
+                    SettingsCard {
+                        SegmentRow {
+                            label: Translations.settings_check_method_text;
+                            options: DuplicateSettings.check_method_options;
+                            selected <=> DuplicateSettings.check_method;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        SegmentRow {
+                            label: Translations.settings_hash_type_text;
+                            description: Translations.settings_hash_type_desc_text;
+                            options: DuplicateSettings.hash_type_options;
+                            selected <=> DuplicateSettings.hash_type;
+                        }
                     }
-                    Divider {}
 
-                    SegmentRow {
-                        label: Translations.settings_hash_type_text;
-                        description: Translations.settings_hash_type_desc_text;
-                        options: DuplicateSettings.hash_type_options;
-                        selected <=> DuplicateSettings.hash_type;
-                    }
-                    Divider {}
+                    ToolGroupHeader { label: Translations.settings_similar_images_header_text; icon: Icons.picture; icon_color: CediniaColors.tool_similar_imgs; }
+                    SettingsCard {
+                        DropdownRow {
+                            label: Translations.settings_similarity_preset_text;
+                            description: Translations.settings_similarity_desc_text;
+                            options: SimilarImagesSettings.similarity_preset_options;
+                            selected <=> SimilarImagesSettings.similarity_preset;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        SegmentRow {
+                            label: Translations.settings_hash_size_text;
+                            description: Translations.settings_hash_size_desc_text;
+                            options: SimilarImagesSettings.hash_size_options;
+                            selected <=> SimilarImagesSettings.hash_size_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        DropdownRow {
+                            label: Translations.settings_hash_alg_text;
+                            options: SimilarImagesSettings.hash_alg_options;
+                            selected <=> SimilarImagesSettings.hash_alg_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        DropdownRow {
+                            label: Translations.settings_image_filter_text;
+                            options: SimilarImagesSettings.image_filter_options;
+                            selected <=> SimilarImagesSettings.image_filter_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        DropdownRow {
+                            label: Translations.settings_geometric_invariance_text;
+                            options: SimilarImagesSettings.geometric_invariance_options;
+                            selected <=> SimilarImagesSettings.geometric_invariance_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_ignore_same_size_text; value <=> SimilarImagesSettings.ignore_same_size; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_ignore_same_resolution_text; value <=> SimilarImagesSettings.ignore_same_resolution; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow {
+                            label: Translations.settings_gallery_image_fit_cover_text;
+                            description: Translations.settings_gallery_image_fit_cover_desc_text;
+                            value <=> SimilarImagesSettings.gallery_image_fit_cover;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        Rectangle {
+                            height: max(64px, ignored_col.preferred-height + 20px);
+                            background: transparent;
 
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 12px;
+                                alignment: LayoutAlignment.space-between;
 
-                    ToolGroupHeader { label: Translations.settings_similar_images_header_text; icon: Icons.picture; }
+                                ignored_col := VerticalLayout {
+                                    horizontal-stretch: 1.0;
+                                    spacing: 2px;
+                                    alignment: LayoutAlignment.center;
 
-                    DropdownRow {
-                        label: Translations.settings_similarity_preset_text;
-                        description: Translations.settings_similarity_desc_text;
-                        options: SimilarImagesSettings.similarity_preset_options;
-                        selected <=> SimilarImagesSettings.similarity_preset;
-                    }
-                    Divider {}
-
-                    SegmentRow {
-                        label: Translations.settings_hash_size_text;
-                        description: Translations.settings_hash_size_desc_text;
-                        options: SimilarImagesSettings.hash_size_options;
-                        selected <=> SimilarImagesSettings.hash_size_idx;
-                    }
-                    Divider {}
-
-                    DropdownRow {
-                        label: Translations.settings_hash_alg_text;
-                        options: SimilarImagesSettings.hash_alg_options;
-                        selected <=> SimilarImagesSettings.hash_alg_idx;
-                    }
-                    Divider {}
-
-                    DropdownRow {
-                        label: Translations.settings_image_filter_text;
-                        options: SimilarImagesSettings.image_filter_options;
-                        selected <=> SimilarImagesSettings.image_filter_idx;
-                    }
-                    Divider {}
-
-                    DropdownRow {
-                        label: Translations.settings_geometric_invariance_text;
-                        options: SimilarImagesSettings.geometric_invariance_options;
-                        selected <=> SimilarImagesSettings.geometric_invariance_idx;
-                    }
-                    Divider {}
-
-                    ToggleRow { label: Translations.settings_ignore_same_size_text; value <=> SimilarImagesSettings.ignore_same_size; }
-                    Divider {}
-
-                    ToggleRow { label: Translations.settings_ignore_same_resolution_text; value <=> SimilarImagesSettings.ignore_same_resolution; }
-                    Divider {}
-
-                    ToggleRow {
-                        label: Translations.settings_gallery_image_fit_cover_text;
-                        description: Translations.settings_gallery_image_fit_cover_desc_text;
-                        value <=> SimilarImagesSettings.gallery_image_fit_cover;
-                    }
-                    Divider {}
-
-                    Rectangle {
-                        height: max(60px, ignored_col.preferred-height + 16px);
-                        background: transparent;
-
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 12px;
-                            alignment: LayoutAlignment.space-between;
-
-                            ignored_col := VerticalLayout {
-                                horizontal-stretch: 1.0;
-                                spacing: 2px;
-                                alignment: LayoutAlignment.center;
-
-                                Text {
-                                    text: Translations.settings_ignored_groups_text + ": " + SimilarImagesSettings.ignored_groups_count;
-                                    color: CediniaColors.text_primary;
-                                    font-size: Fonts.body_lg;
-                                    font-weight: Fonts.semibold;
-                                    overflow: TextOverflow.elide;
+                                    Text {
+                                        text: Translations.settings_ignored_groups_text + ": " + SimilarImagesSettings.ignored_groups_count;
+                                        color: CediniaColors.text_primary;
+                                        font-size: Fonts.subtitle;
+                                        font-weight: Fonts.regular;
+                                        overflow: TextOverflow.elide;
+                                    }
+                                    Text {
+                                        text: Translations.settings_ignored_groups_desc_text;
+                                        color: CediniaColors.text_secondary;
+                                        font-size: Fonts.caption;
+                                        wrap: TextWrap.word-wrap;
+                                    }
                                 }
-                                Text {
-                                    text: Translations.settings_ignored_groups_desc_text;
-                                    color: CediniaColors.text_secondary;
-                                    font-size: Fonts.caption;
-                                    wrap: TextWrap.word-wrap;
-                                }
-                            }
 
-                            TouchButton {
-                                label: Translations.settings_clear_ignored_groups_text;
-                                min_h: 36px;
-                                enabled: SimilarImagesSettings.ignored_groups_count > 0;
-                                bg: CediniaColors.bg_surface;
-                                fg: CediniaColors.text_primary;
-                                clicked => { root.diag_confirm_action = DiagConfirm.IgnoredGroups; }
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    TouchButton {
+                                        label: Translations.settings_clear_ignored_groups_text;
+                                        min_h: 34px;
+                                        radius: 17px;
+                                        enabled: SimilarImagesSettings.ignored_groups_count > 0;
+                                        bg: CediniaColors.danger_muted;
+                                        fg: CediniaColors.danger;
+                                        clicked => { root.diag_confirm_action = DiagConfirm.IgnoredGroups; }
+                                    }
+                                }
                             }
                         }
                     }
-                    Divider {}
 
-
-                    ToolGroupHeader { label: Translations.settings_big_files_header_text; icon: Icons.archive; }
-
-                    SegmentRow {
-                        label: Translations.settings_search_mode_text;
-                        options: BigFilesSettings.search_mode_options;
-                        selected <=> BigFilesSettings.search_mode_idx;
+                    ToolGroupHeader { label: Translations.settings_big_files_header_text; icon: Icons.archive; icon_color: CediniaColors.tool_big_files; }
+                    SettingsCard {
+                        SegmentRow {
+                            label: Translations.settings_search_mode_text;
+                            options: BigFilesSettings.search_mode_options;
+                            selected <=> BigFilesSettings.search_mode_idx;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        SegmentRow {
+                            label: Translations.settings_file_count_text;
+                            options: BigFilesSettings.count_options;
+                            selected <=> BigFilesSettings.count_idx;
+                        }
                     }
-                    Divider {}
 
-                    SegmentRow {
-                        label: Translations.settings_file_count_text;
-                        options: BigFilesSettings.count_options;
-                        selected <=> BigFilesSettings.count_idx;
-                    }
-                    Divider {}
-
-
-                    ToolGroupHeader { label: Translations.settings_same_music_header_text; icon: Icons.music; }
-
+                    ToolGroupHeader { label: Translations.settings_same_music_header_text; icon: Icons.music; icon_color: CediniaColors.tool_same_music; }
                     CategoryLabel { label: Translations.settings_music_compare_tags_label_text; }
-                    ToggleRow { label: Translations.settings_music_title_text;   value <=> SameMusicSettings.title; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_artist_text; value <=> SameMusicSettings.artist; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_year_text;     value <=> SameMusicSettings.year; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_length_text;    value <=> SameMusicSettings.length; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_genre_text; value <=> SameMusicSettings.genre; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_bitrate_text; value <=> SameMusicSettings.bitrate; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_music_approx_text; value <=> SameMusicSettings.approximate; }
-                    Divider {}
-                    CategoryLabel { label: Translations.settings_music_check_method_text; }
-                    SegmentRow {
-                        label: Translations.settings_music_check_method_text;
-                        options: SameMusicSettings.check_method_options;
-                        selected <=> SameMusicSettings.check_method_idx;
-                    }
-                    Divider {}
-
-                    if SameMusicSettings.check_method_idx == 1 : Rectangle {
-                        height: fp_text.preferred-height + 24px;
-                        background: CediniaColors.warning.with-alpha(0.10);
-                        border-width: 1px;
-                        border-color: CediniaColors.warning.with-alpha(0.40);
-                        Image {
-                            x: 12px;
-                            y: (parent.height - self.height) / 2;
-                            source: Icons.warning;
-                            colorize: CediniaColors.warning;
-                            width: 18px;
-                            height: 18px;
+                    SettingsCard {
+                        ToggleRow { label: Translations.settings_music_title_text;   value <=> SameMusicSettings.title; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_artist_text;  value <=> SameMusicSettings.artist; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_year_text;    value <=> SameMusicSettings.year; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_length_text;  value <=> SameMusicSettings.length; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_genre_text;   value <=> SameMusicSettings.genre; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_bitrate_text; value <=> SameMusicSettings.bitrate; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_music_approx_text;  value <=> SameMusicSettings.approximate; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        SegmentRow {
+                            label: Translations.settings_music_check_method_text;
+                            options: SameMusicSettings.check_method_options;
+                            selected <=> SameMusicSettings.check_method_idx;
                         }
-                        fp_text := Text {
-                            x: 32px;
-                            y: 12px;
-                            width: parent.width - 44px;
-                            text: Translations.same_music_fingerprint_warning_text;
-                            color: CediniaColors.warning;
-                            font-size: Fonts.body;
-                            wrap: word-wrap;
-                        }
-                    }
-                    Divider {}
 
-
-                    ToolGroupHeader { label: Translations.settings_temporary_files_header_text; icon: Icons.trash; }
-
-                    CategoryLabel { label: Translations.settings_temporary_files_extensions_label_text; }
-
-                    TextInputRow {
-                        label: Translations.settings_temporary_files_extensions_label_text;
-                        placeholder: Translations.settings_temporary_files_extensions_placeholder_text;
-                        value <=> TemporaryFilesSettings.extensions;
-                    }
-                    Divider {}
-
-                    Rectangle {
-                        height: reset_btn_hl.preferred-height;
-                        background: CediniaColors.bg_surface;
-                        reset_btn_hl := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            alignment: LayoutAlignment.start;
-                            TouchButton {
-                                label: Translations.settings_temporary_files_reset_text;
-                                bg: CediniaColors.bg_elevated;
-                                fg: CediniaColors.text_secondary;
-                                clicked => {
-                                    TemporaryFilesSettings.extensions = "#,thumbs.db,.bak,~,.tmp,.temp,.ds_store,.crdownload,.part,.cache,.dmp,.download,.partial";
-                                }
-                            }
-                        }
-                    }
-                    Divider {}
-
-
-                    ToolGroupHeader { label: Translations.settings_broken_files_header_text; icon: Icons.warning; }
-
-                    Rectangle {
-                        height: note_text.preferred-height + 16px;
-                        background: CediniaColors.bg_elevated;
-                        note_text := Text {
-                            x: 16px;
-                            y: 8px;
-                            width: parent.width - 32px;
-                            text: Translations.settings_broken_files_note_text;
-                            color: CediniaColors.text_secondary;
-                            font-size: Fonts.body;
-                            wrap: word-wrap;
-                        }
-                    }
-
-                    CategoryLabel { label: Translations.settings_broken_files_types_label_text; }
-                    ToggleRow { label: Translations.settings_broken_image_text;  value <=> BrokenFilesSettings.check_image; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_broken_audio_text;   value <=> BrokenFilesSettings.check_audio; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_broken_pdf_text;     value <=> BrokenFilesSettings.check_pdf; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_broken_archive_text; value <=> BrokenFilesSettings.check_archive; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_broken_font_text;    value <=> BrokenFilesSettings.check_font; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_broken_markup_text;  value <=> BrokenFilesSettings.check_markup; }
-                    Divider {}
-
-
-                    ToolGroupHeader { label: Translations.settings_similar_videos_header_text; icon: Icons.video; }
-
-                    SegmentRow {
-                        label: Translations.settings_similar_videos_audio_preset_text;
-                        description: Translations.settings_similar_videos_audio_preset_desc_text;
-                        options: SimilarVideosSettings.audio_preset_options;
-                        selected <=> SimilarVideosSettings.audio_preset_idx;
-                    }
-                    Divider {}
-
-
-                    ToolGroupHeader { label: Translations.settings_disk_usage_header_text; icon: Icons.chart; }
-                    ToggleRow { label: Translations.settings_disk_usage_accurate_categories_text; value <=> DiskUsageSettings.accurate_categories; }
-                    Divider {}
-
-
-                    ToolGroupHeader { label: Translations.settings_bad_names_header_text; icon: Icons.edit; }
-
-                    CategoryLabel { label: Translations.settings_bad_names_checks_label_text; }
-                    ToggleRow { label: Translations.settings_bad_names_uppercase_ext_text; value <=> BadNamesSettings.uppercase_extension; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_bad_names_emoji_text; value <=> BadNamesSettings.emoji_used; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_bad_names_space_text; value <=> BadNamesSettings.space_at_start_or_end; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_bad_names_non_ascii_text; value <=> BadNamesSettings.non_ascii_graphical; }
-                    Divider {}
-                    ToggleRow { label: Translations.settings_bad_names_duplicated_text; value <=> BadNamesSettings.remove_duplicated_non_alpha; }
-                    Divider {}
-                }
-
-
-                if active_tab == SettingsTab.Diagnostics : VerticalLayout {
-                    spacing: 0px;
-
-                    CategoryLabel { label: Translations.about_app_label_text; }
-
-                    // Logo - full width, nothing beside it
-                    Rectangle {
-                        height: 140px;
-                        background: CediniaColors.bg_surface;
-                        Image {
-                            source: @image-url("../../icons/cedinia_logo.svg");
-                            width: min(parent.width - 32px, 260px);
-                            height: 120px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            image-fit: ImageFit.contain;
-                        }
-                    }
-
-                    // App name and description
-                    Rectangle {
-                        background: CediniaColors.bg_surface;
-                        height: info_vl.preferred-height;
-                        info_vl := VerticalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            spacing: 4px;
-                            alignment: LayoutAlignment.center;
-                            Text {
-                                text: "Cedinia 12.0.2";
-                                color: CediniaColors.text_primary;
-                                font-size: Fonts.title_lg;
-                                font-weight: Fonts.bold;
-                                horizontal-alignment: TextHorizontalAlignment.center;
-                            }
-                            Text {
-                                text: Translations.app_subtitle_text;
-                                color: CediniaColors.text_secondary;
-                                font-size: Fonts.body_lg;
-                                horizontal-alignment: TextHorizontalAlignment.center;
-                            }
-                            Text {
-                                text: Translations.app_license_text;
-                                color: CediniaColors.text_disabled;
-                                font-size: Fonts.caption;
-                                horizontal-alignment: TextHorizontalAlignment.center;
-                            }
-                        }
-                    }
-
-                    // Links row
-                    Rectangle {
-                        height: 56px;
-                        background: CediniaColors.bg_surface;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 8px;
-
-                            TouchButton {
-                                label: Translations.about_repo_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                bg: CediniaColors.accent_muted;
-                                fg: CediniaColors.accent_light;
-                                clicked => { AppState.open_url("https://github.com/qarmin/czkawka"); }
-                            }
-
-                            TouchButton {
-                                label: Translations.about_translate_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                bg: CediniaColors.accent_muted;
-                                fg: CediniaColors.accent_light;
-                                clicked => { AppState.open_url("https://crowdin.com/project/czkawka"); }
-                            }
-
-                            TouchButton {
-                                label: Translations.about_donate_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                bg: CediniaColors.accent_muted;
-                                fg: CediniaColors.accent_light;
-                                clicked => { AppState.open_url("https://github.com/sponsors/qarmin"); }
-                            }
-                        }
-                    }
-                    Divider {}
-
-                    CategoryLabel { label: Translations.diagnostics_header_text; }
-
-                    // Storage permission row
-                    Rectangle {
-                        height: 72px;
-                        background: CediniaColors.bg_surface;
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 12px;
-
-                            VerticalLayout {
-                                alignment: LayoutAlignment.center;
-                                horizontal-stretch: 1.0;
-                                spacing: 2px;
-                                IconLabel {
-                                    icon: Icons.lock;
-                                    text: Translations.permission_title_text;
-                                    color: CediniaColors.text_primary;
-                                    font_size: Fonts.label_lg;
-                                }
-                                Text {
-                                    text: AppState.storage_permission_granted
-                                        ? Translations.grant_text
-                                        : Translations.no_permission_scan_warning_text;
-                                    color: AppState.storage_permission_granted
-                                        ? CediniaColors.success
-                                        : CediniaColors.danger;
-                                    font-size: Fonts.body;
-                                }
-                            }
-
-                            if !AppState.storage_permission_granted : TouchButton {
-                                label: Translations.grant_text;
-                                bg: CediniaColors.warning;
-                                fg: CediniaColors.fg_on_accent;
-                                min_h: 44px;
-                                clicked => { AppState.request_storage_permission(); }
-                            }
-                        }
-                    }
-                    Divider {}
-
-                    // Collect test row
-                    Rectangle {
-                        height: collect_test_hl.preferred-height;
-                        background: CediniaColors.bg_surface;
-                        collect_test_hl := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 12px;
-
-                            VerticalLayout {
-                                alignment: LayoutAlignment.center;
-                                horizontal-stretch: 1.0;
-                                spacing: 2px;
-                                Text {
-                                    text: Translations.diagnostics_collect_test_text;
-                                    color: CediniaColors.text_primary;
-                                    font-size: Fonts.label_lg;
-                                }
-                                Text {
-                                    text: Translations.diagnostics_collect_test_desc_text;
-                                    color: CediniaColors.text_secondary;
-                                    font-size: Fonts.body;
-                                }
-                                if AppState.collect_test_cancelled : Text {
-                                    text: Translations.collect_test_cancelled_text;
-                                    color: CediniaColors.warning;
-                                    font-size: Fonts.caption;
-                                    font-weight: Fonts.semibold;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                TouchButton {
-                                    label: AppState.collect_test_running ? Translations.diagnostics_collect_test_stop_text: Translations.diagnostics_collect_test_run_text;
-                                    bg: AppState.collect_test_running ? CediniaColors.warning: CediniaColors.accent;
-                                    fg: CediniaColors.fg_on_accent;
-                                    min_h: 44px;
-                                    clicked => { 
-                                        if (AppState.collect_test_running) {
-                                            AppState.stop_collect_test(); 
-                                        } else {
-                                            AppState.run_collect_test();
+                        if SameMusicSettings.check_method_idx == 1 : Rectangle {
+                            height: fp_hl.preferred-height;
+                            background: transparent;
+                            fp_hl := HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-bottom: 14px;
+                                Rectangle {
+                                    border-radius: 12px;
+                                    background: CediniaColors.warning.with-alpha(0.12);
+                                    height: fp_inner.preferred-height;
+                                    fp_inner := HorizontalLayout {
+                                        padding: 12px;
+                                        spacing: 8px;
+                                        Image {
+                                            source: Icons.warning;
+                                            colorize: CediniaColors.warning;
+                                            width: 18px;
+                                            height: 18px;
+                                            horizontal-stretch: 0.0;
+                                            vertical-stretch: 0.0;
+                                        }
+                                        Text {
+                                            text: Translations.same_music_fingerprint_warning_text;
+                                            color: CediniaColors.warning;
+                                            font-size: Fonts.caption;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1.0;
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    Divider {}
+
+                    ToolGroupHeader { label: Translations.settings_temporary_files_header_text; icon: Icons.trash; icon_color: CediniaColors.tool_temp_files; }
+                    SettingsCard {
+                        TextInputRow {
+                            label: Translations.settings_temporary_files_extensions_label_text;
+                            placeholder: Translations.settings_temporary_files_extensions_placeholder_text;
+                            value <=> TemporaryFilesSettings.extensions;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        Rectangle {
+                            height: reset_btn_hl.preferred-height;
+                            background: transparent;
+                            reset_btn_hl := HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                alignment: LayoutAlignment.start;
+                                TouchButton {
+                                    label: Translations.settings_temporary_files_reset_text;
+                                    min_h: 36px;
+                                    radius: 18px;
+                                    bg: CediniaColors.bg_elevated;
+                                    fg: CediniaColors.text_primary;
+                                    clicked => {
+                                        TemporaryFilesSettings.extensions = "#,thumbs.db,.bak,~,.tmp,.temp,.ds_store,.crdownload,.part,.cache,.dmp,.download,.partial";
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ToolGroupHeader { label: Translations.settings_broken_files_header_text; icon: Icons.warning; icon_color: CediniaColors.tool_broken_files; }
+                    SettingsCard {
+                        Rectangle {
+                            height: note_text.preferred-height + 20px;
+                            background: CediniaColors.bg_elevated.with-alpha(0.5);
+                            note_text := Text {
+                                x: 16px;
+                                y: 10px;
+                                width: parent.width - 32px;
+                                text: Translations.settings_broken_files_note_text;
+                                color: CediniaColors.text_secondary;
+                                font-size: Fonts.caption;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_image_text;   value <=> BrokenFilesSettings.check_image; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_audio_text;   value <=> BrokenFilesSettings.check_audio; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_pdf_text;     value <=> BrokenFilesSettings.check_pdf; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_archive_text; value <=> BrokenFilesSettings.check_archive; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_font_text;    value <=> BrokenFilesSettings.check_font; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_broken_markup_text;  value <=> BrokenFilesSettings.check_markup; }
+                    }
+
+                    ToolGroupHeader { label: Translations.settings_similar_videos_header_text; icon: Icons.video; icon_color: CediniaColors.tool_similar_videos; }
+                    SettingsCard {
+                        SegmentRow {
+                            label: Translations.settings_similar_videos_audio_preset_text;
+                            description: Translations.settings_similar_videos_audio_preset_desc_text;
+                            options: SimilarVideosSettings.audio_preset_options;
+                            selected <=> SimilarVideosSettings.audio_preset_idx;
+                        }
+                    }
+
+                    ToolGroupHeader { label: Translations.settings_disk_usage_header_text; icon: Icons.chart; icon_color: CediniaColors.tool_disk_usage; }
+                    SettingsCard {
+                        ToggleRow { label: Translations.settings_disk_usage_accurate_categories_text; value <=> DiskUsageSettings.accurate_categories; }
+                    }
+
+                    ToolGroupHeader { label: Translations.settings_bad_names_header_text; icon: Icons.edit; icon_color: CediniaColors.tool_bad_names; }
+                    SettingsCard {
+                        ToggleRow { label: Translations.settings_bad_names_uppercase_ext_text; value <=> BadNamesSettings.uppercase_extension; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_bad_names_emoji_text; value <=> BadNamesSettings.emoji_used; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_bad_names_space_text; value <=> BadNamesSettings.space_at_start_or_end; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_bad_names_non_ascii_text; value <=> BadNamesSettings.non_ascii_graphical; }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+                        ToggleRow { label: Translations.settings_bad_names_duplicated_text; value <=> BadNamesSettings.remove_duplicated_non_alpha; }
+                    }
+                }
+
+                if active_tab == SettingsTab.Diagnostics : VerticalLayout {
+                    spacing: 4px;
+
+                    CategoryLabel { label: Translations.about_app_label_text; }
+
+                    SettingsCard {
+                        Rectangle {
+                            height: 124px;
+                            background: transparent;
+                            Image {
+                                source: @image-url("../../icons/cedinia_logo.svg");
+                                width: min(parent.width - 48px, 220px);
+                                height: 100px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2 + 6px;
+                                image-fit: ImageFit.contain;
+                            }
+                        }
+
+                        Rectangle {
+                            background: transparent;
+                            height: info_vl.preferred-height;
+                            info_vl := VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-bottom: 14px;
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: "Cedinia 12.0.2";
+                                    color: CediniaColors.text_primary;
+                                    font-size: Fonts.title_lg;
+                                    font-weight: Fonts.bold;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                }
+                                Text {
+                                    text: Translations.app_subtitle_text;
+                                    color: CediniaColors.text_secondary;
+                                    font-size: Fonts.body;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                }
+                                Text {
+                                    text: Translations.app_license_text;
+                                    color: CediniaColors.text_disabled;
+                                    font-size: Fonts.caption;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 58px;
+                            background: transparent;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 6px;
+                                padding-bottom: 14px;
+                                spacing: 8px;
+
+                                TouchButton {
+                                    label: Translations.about_repo_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 38px;
+                                    radius: 19px;
+                                    bg: CediniaColors.accent_muted;
+                                    fg: CediniaColors.accent_light;
+                                    clicked => { AppState.open_url("https://github.com/qarmin/czkawka"); }
+                                }
+
+                                TouchButton {
+                                    label: Translations.about_translate_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 38px;
+                                    radius: 19px;
+                                    bg: CediniaColors.accent_muted;
+                                    fg: CediniaColors.accent_light;
+                                    clicked => { AppState.open_url("https://crowdin.com/project/czkawka"); }
+                                }
+
+                                TouchButton {
+                                    label: Translations.about_donate_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 38px;
+                                    radius: 19px;
+                                    bg: CediniaColors.accent_muted;
+                                    fg: CediniaColors.accent_light;
+                                    clicked => { AppState.open_url("https://github.com/sponsors/qarmin"); }
+                                }
+                            }
+                        }
+                    }
+
+                    CategoryLabel { label: Translations.diagnostics_header_text; }
+
+                    SettingsCard {
+                        // Storage permission row
+                        Rectangle {
+                            height: 70px;
+                            background: transparent;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    horizontal-stretch: 1.0;
+                                    spacing: 2px;
+                                    IconLabel {
+                                        icon: Icons.lock;
+                                        text: Translations.permission_title_text;
+                                        color: CediniaColors.text_primary;
+                                        font-size: Fonts.subtitle;
+                                    }
+                                    Text {
+                                        text: AppState.storage_permission_granted
+                                            ? Translations.grant_text
+                                            : Translations.no_permission_scan_warning_text;
+                                        color: AppState.storage_permission_granted
+                                            ? CediniaColors.success
+                                            : CediniaColors.danger;
+                                        font-size: Fonts.caption;
+                                    }
+                                }
+
+                                if !AppState.storage_permission_granted : VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    TouchButton {
+                                        label: Translations.grant_text;
+                                        bg: CediniaColors.warning;
+                                        fg: CediniaColors.fg_on_accent;
+                                        min_h: 36px;
+                                        radius: 18px;
+                                        clicked => { AppState.request_storage_permission(); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+
+                        // Collect test row
+                        Rectangle {
+                            height: collect_test_hl.preferred-height;
+                            background: transparent;
+                            collect_test_hl := HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    horizontal-stretch: 1.0;
+                                    spacing: 2px;
+                                    Text {
+                                        text: Translations.diagnostics_collect_test_text;
+                                        color: CediniaColors.text_primary;
+                                        font-size: Fonts.subtitle;
+                                    }
+                                    Text {
+                                        text: Translations.diagnostics_collect_test_desc_text;
+                                        color: CediniaColors.text_secondary;
+                                        font-size: Fonts.caption;
+                                        wrap: word-wrap;
+                                    }
+                                    if AppState.collect_test_cancelled : Text {
+                                        text: Translations.collect_test_cancelled_text;
+                                        color: CediniaColors.warning;
+                                        font-size: Fonts.caption;
+                                        font-weight: Fonts.semibold;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    TouchButton {
+                                        label: AppState.collect_test_running ? Translations.diagnostics_collect_test_stop_text : Translations.diagnostics_collect_test_run_text;
+                                        bg: AppState.collect_test_running ? CediniaColors.warning : CediniaColors.accent;
+                                        fg: CediniaColors.fg_on_accent;
+                                        min_h: 36px;
+                                        radius: 18px;
+                                        clicked => {
+                                            if (AppState.collect_test_running) {
+                                                AppState.stop_collect_test();
+                                            } else {
+                                                AppState.run_collect_test();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     CategoryLabel { label: Translations.cache_label_text; }
 
-                    // Cache sizes row
-                    Rectangle {
-                        height: 56px;
-                        background: CediniaColors.bg_surface;
-                        VerticalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            alignment: LayoutAlignment.center;
-                            spacing: 2px;
-                            Text {
-                                text: Translations.diagnostics_thumbnails_text + ": " + AppState.diag_thumbnails_size;
-                                color: CediniaColors.text_primary;
-                                font-size: Fonts.subtitle;
+                    SettingsCard {
+                        Rectangle {
+                            height: 60px;
+                            background: transparent;
+                            VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                alignment: LayoutAlignment.center;
+                                spacing: 2px;
+                                Text {
+                                    text: Translations.diagnostics_thumbnails_text + ": " + AppState.diag_thumbnails_size;
+                                    color: CediniaColors.text_primary;
+                                    font-size: Fonts.subtitle;
+                                }
+                                Text {
+                                    text: Translations.diagnostics_app_cache_text + ": " + AppState.diag_app_cache_size;
+                                    color: CediniaColors.text_secondary;
+                                    font-size: Fonts.caption;
+                                }
                             }
-                            Text {
-                                text: Translations.diagnostics_app_cache_text + ": " + AppState.diag_app_cache_size;
-                                color: CediniaColors.text_secondary;
-                                font-size: Fonts.body;
+                        }
+                        Divider { inset_left: 16px; inset_right: 16px; }
+
+                        Rectangle {
+                            height: 60px;
+                            background: transparent;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 10px;
+
+                                TouchButton {
+                                    label: Translations.diagnostics_clear_thumbnails_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 40px;
+                                    radius: 14px;
+                                    bg: CediniaColors.danger_muted;
+                                    fg: CediniaColors.danger;
+                                    clicked => { diag_confirm_action = DiagConfirm.Thumbnails; }
+                                }
+
+                                TouchButton {
+                                    label: Translations.diagnostics_clear_cache_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 40px;
+                                    radius: 14px;
+                                    bg: CediniaColors.danger_muted;
+                                    fg: CediniaColors.danger;
+                                    clicked => { diag_confirm_action = DiagConfirm.Cache; }
+                                }
                             }
                         }
                     }
-                    Divider {}
-
-                    // Clear cache buttons row
-                    Rectangle {
-                        height: 56px;
-                        background: CediniaColors.bg_surface;
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 8px;
-
-                            TouchButton {
-                                label: Translations.diagnostics_clear_thumbnails_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                bg: CediniaColors.danger.with-alpha(0.7);
-                                fg: CediniaColors.fg_on_danger;
-                                clicked => { diag_confirm_action = DiagConfirm.Thumbnails; }
-                            }
-
-                            TouchButton {
-                                label: Translations.diagnostics_clear_cache_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                bg: CediniaColors.danger.with-alpha(0.5);
-                                fg: CediniaColors.fg_on_danger;
-                                clicked => { diag_confirm_action = DiagConfirm.Cache; }
-                            }
-                        }
-                    }
-
 
                     CategoryLabel { label: Translations.logs_label_text; }
 
-                    Rectangle {
-                        height: 56px;
-                        background: CediniaColors.bg_surface;
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
+                    SettingsCard {
+                        Rectangle {
+                            height: 62px;
+                            background: transparent;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
 
-                            TouchButton {
-                                label: Translations.diagnostics_export_logs_text;
-                                horizontal-stretch: 1.0;
-                                min_h: 40px;
-                                enabled: !AppState.log_export_running;
-                                bg: CediniaColors.accent;
-                                fg: CediniaColors.fg_on_accent;
-                                clicked => { AppState.export_logs(); }
+                                TouchButton {
+                                    label: Translations.diagnostics_export_logs_text;
+                                    horizontal-stretch: 1.0;
+                                    min_h: 42px;
+                                    radius: 14px;
+                                    enabled: !AppState.log_export_running;
+                                    bg: CediniaColors.accent;
+                                    fg: CediniaColors.fg_on_accent;
+                                    clicked => { AppState.export_logs(); }
+                                }
                             }
                         }
                     }
 
-
                     CategoryLabel { label: Translations.licenses_label_text; }
 
-                    Rectangle {
-                        height: lic_row_hl.preferred-height;
-                        background: CediniaColors.bg_surface;
-                        lic_row_hl := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 12px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 12px;
+                    SettingsCard {
+                        Rectangle {
+                            height: lic_row_hl.preferred-height;
+                            background: transparent;
+                            lic_row_hl := HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
 
-                            VerticalLayout {
-                                alignment: LayoutAlignment.center;
-                                horizontal-stretch: 1.0;
-                                spacing: 2px;
-                                Text {
-                                    text: "Cedinia";
-                                    color: CediniaColors.text_primary;
-                                    font-size: Fonts.subtitle;
-                                    font-weight: Fonts.semibold;
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    horizontal-stretch: 1.0;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "Cedinia";
+                                        color: CediniaColors.text_primary;
+                                        font-size: Fonts.subtitle;
+                                        font-weight: Fonts.semibold;
+                                    }
+                                    Text {
+                                        text: "GPL-3.0-or-later";
+                                        color: CediniaColors.success;
+                                        font-size: Fonts.caption;
+                                        font-weight: Fonts.semibold;
+                                    }
                                 }
-                                Text {
-                                    text: "GPL-3.0-or-later";
-                                    color: CediniaColors.success;
-                                    font-size: Fonts.body;
-                                    font-weight: Fonts.semibold;
-                                }
-                            }
 
-                            VerticalLayout {
-                                alignment: LayoutAlignment.center;
-                                TouchButton {
-                                    label: Translations.third_party_licenses_text;
-                                    min_h: 44px;
-                                    bg: CediniaColors.accent_muted;
-                                    fg: CediniaColors.accent_light;
-                                    clicked => { AppState.show_third_party_licenses(); }
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    TouchButton {
+                                        label: Translations.third_party_licenses_text;
+                                        min_h: 36px;
+                                        radius: 18px;
+                                        bg: CediniaColors.accent_muted;
+                                        fg: CediniaColors.accent_light;
+                                        clicked => { AppState.show_third_party_licenses(); }
+                                    }
                                 }
                             }
                         }
@@ -962,7 +1002,7 @@ export component SettingsScreen {
         }
     }
 
-    // Third-party licenses popup
+    // Third-party licenses popup (MIUIX OverlayDialog)
     if AppState.licenses_popup_visible : Rectangle {
         z: 100;
         x: 0; y: 0;
@@ -975,8 +1015,11 @@ export component SettingsScreen {
             y: 32px;
             width: root.width - 32px;
             height: root.height - 64px;
-            background: CediniaColors.bg_surface;
-            border-radius: 12px;
+            background: CediniaColors.bg_dialog;
+            border-radius: 24px;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: CediniaColors.shadow_lg;
             clip: true;
 
             VerticalLayout {
@@ -984,20 +1027,20 @@ export component SettingsScreen {
 
                 PopupTitleBar {
                     title: Translations.licenses_popup_title_text;
-                    bar_height: 52px;
+                    bar_height: 56px;
                     close => { AppState.licenses_popup_visible = false; }
                 }
 
-                Rectangle { height: 1px; background: CediniaColors.divider; }
+                Divider { inset_left: 16px; inset_right: 16px; }
 
                 Flickable {
                     vertical-stretch: 1.0;
-                    content-height: max(lic_text.preferred-height + 24px, self.height);
+                    content-height: max(lic_text.preferred-height + 28px, self.height);
 
                     lic_text := Text {
-                        x: 12px;
-                        y: 12px;
-                        width: parent.width - 24px;
+                        x: 16px;
+                        y: 14px;
+                        width: parent.width - 32px;
                         text: AppState.licenses_text;
                         color: CediniaColors.text_secondary;
                         font-size: Fonts.caption;

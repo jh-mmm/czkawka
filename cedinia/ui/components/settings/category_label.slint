@@ -1,23 +1,26 @@
 import { Fonts } from "../../globals/fonts.slint";
 import { CediniaColors } from "../../globals/colors.slint";
 
+// MIUIX SmallTitle: quiet muted section label sitting directly on the canvas
 export component CategoryLabel inherits Rectangle {
     in property <string> label;
 
-    height: 28px;
+    height: 36px;
     background: CediniaColors.bg_primary;
 
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 2px;
 
         Text {
             text: label;
-            color: CediniaColors.text_disabled;
-            font-size: Fonts.micro;
-            font-weight: Fonts.bold;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.caption;
+            font-weight: Fonts.semibold;
             vertical-alignment: TextVerticalAlignment.center;
-            letter-spacing: 1px;
+            letter-spacing: 0.3px;
         }
     }
 }

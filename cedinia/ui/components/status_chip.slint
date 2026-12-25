@@ -6,11 +6,11 @@ export component StatusChip {
     in property <color>  chip_color: CediniaColors.accent_muted;
     in property <color>  text_color: CediniaColors.accent_light;
 
-    height: 24px;
-    min-width: txt.preferred-width + 16px;
+    height: 26px;
+    min-width: txt.preferred-width + 18px;
 
     Rectangle {
-        border-radius: 12px;
+        border-radius: 13px;
         background: root.chip_color;
         txt := Text {
             text: root.label;

@@ -291,6 +291,7 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_compare_loading_text(flc!("compare_loading").into());
     t.set_compare_cancelling_text(flc!("compare_cancelling").into());
     t.set_compare_computing_text(flc!("compare_computing").into());
+    t.set_compare_diff_failed_text(flc!("compare_diff_failed").into());
     t.set_compare_mode_normal_text(flc!("compare_mode_normal").into());
     t.set_compare_mode_split_text(flc!("compare_mode_split").into());
     t.set_compare_mode_overlay_text(flc!("compare_mode_overlay").into());

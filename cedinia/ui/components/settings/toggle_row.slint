@@ -2,17 +2,22 @@ import { Fonts } from "../../globals/fonts.slint";
 import { CediniaColors } from "../../globals/colors.slint";
 import { AppState } from "../../globals/app_state.slint";
 
+// MIUIX SwitchPreference row with HyperOS pill toggle
 export component ToggleRow {
     in property <string> label;
     in property <string> description: "";
     in-out property <bool> value;
     in property <bool> enabled: true;
 
-    height: root.description == "" ? 56px : 72px;
-    opacity: root.enabled ? 1.0 : 0.4;
+    height: root.description == "" ? 56px : max(68px, text_vl.preferred-height + 24px);
+    opacity: root.enabled ? 1.0 : 0.45;
 
     Rectangle {
-        background: ta.has-hover && root.enabled ? CediniaColors.bg_elevated : transparent;
+        background: ta.pressed && root.enabled
+            ? CediniaColors.bg_elevated
+            : ta.has-hover && root.enabled
+                ? CediniaColors.bg_elevated.with-alpha(0.5)
+                : transparent;
         animate background { duration: 100ms; }
 
         ta := TouchArea {
@@ -26,21 +31,23 @@ export component ToggleRow {
         HorizontalLayout {
             padding-left: 16px;
             padding-right: 16px;
-            spacing: 12px;
+            spacing: 14px;
 
-            VerticalLayout {
+            text_vl := VerticalLayout {
                 alignment: LayoutAlignment.center;
                 horizontal-stretch: 1.0;
                 spacing: 2px;
                 Text {
                     text: root.label;
                     color: CediniaColors.text_primary;
-                    font-size: Fonts.label_lg;
+                    font-size: Fonts.subtitle;
+                    font-weight: Fonts.regular;
+                    wrap: word-wrap;
                 }
                 if root.description != "" : Text {
                     text: root.description;
                     color: CediniaColors.text_secondary;
-                    font-size: Fonts.body;
+                    font-size: Fonts.caption;
                     wrap: word-wrap;
                 }
             }
@@ -48,21 +55,24 @@ export component ToggleRow {
             VerticalLayout {
                 alignment: LayoutAlignment.center;
                 Rectangle {
-                    width: 50px;
+                    width: 48px;
                     height: 28px;
                     vertical-stretch: 0.0;
                     border-radius: 14px;
-                    background: root.value ? CediniaColors.accent : CediniaColors.bg_elevated;
-                    animate background { duration: 150ms; }
+                    background: root.value ? CediniaColors.accent : CediniaColors.toggle_track_off;
+                    animate background { duration: 160ms; }
 
                     Rectangle {
-                        x: root.value ? parent.width - self.height - 2px : 2px;
-                        y: 2px;
-                        width: 24px;
-                        height: 24px;
-                        border-radius: 12px;
+                        x: root.value ? parent.width - self.width - 3px : 3px;
+                        y: 3px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
                         background: CediniaColors.toggle_knob;
-                        animate x { duration: 150ms; easing: ease-out; }
+                        drop-shadow-blur: 4px;
+                        drop-shadow-offset-y: 1px;
+                        drop-shadow-color: CediniaColors.shadow_sm;
+                        animate x { duration: 160ms; easing: ease-out; }
                     }
                 }
             }

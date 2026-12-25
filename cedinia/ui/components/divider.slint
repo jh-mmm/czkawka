@@ -1,8 +1,16 @@
 import { CediniaColors } from "../globals/colors.slint";
 
 export component Divider {
+    in property <length> inset_left: 0px;
+    in property <length> inset_right: 0px;
     height: 1px;
     Rectangle {
-        background: CediniaColors.divider;
+        background: transparent;
+        Rectangle {
+            x: root.inset_left;
+            width: max(0px, parent.width - root.inset_left - root.inset_right);
+            height: 1px;
+            background: CediniaColors.divider;
+        }
     }
 }

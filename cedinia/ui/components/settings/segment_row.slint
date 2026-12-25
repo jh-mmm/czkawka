@@ -2,6 +2,7 @@ import { Fonts } from "../../globals/fonts.slint";
 import { CediniaColors } from "../../globals/colors.slint";
 import { AppState } from "../../globals/app_state.slint";
 
+// MIUIX Segmented Capsule Control: recessed track with floating active pill
 export component SegmentRow {
     in property <string>   label;
     in property <string>   description: "";
@@ -11,14 +12,15 @@ export component SegmentRow {
     VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: 6px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
 
         HorizontalLayout {
             VerticalLayout {
                 horizontal-stretch: 1.0;
                 alignment: LayoutAlignment.center;
+                spacing: 2px;
                 Text {
                     text: root.label;
                     color: CediniaColors.text_primary;
@@ -34,32 +36,39 @@ export component SegmentRow {
             }
         }
 
-        HorizontalLayout {
-            spacing: 4px;
-            for opt[i] in root.options : Rectangle {
-                horizontal-stretch: 1.0;
-                height: 30px;
-                border-radius: 6px;
-                background: root.selected == i ? CediniaColors.accent_muted : CediniaColors.bg_elevated;
-                border-width: 1px;
-                border-color: root.selected == i ? CediniaColors.accent_light : CediniaColors.divider;
-                animate background { duration: 100ms; }
+        Rectangle {
+            height: 36px;
+            border-radius: 10px;
+            background: CediniaColors.bg_elevated;
 
-                TouchArea {
-                    clicked => {
-                        root.selected = i;
-                        AppState.save_settings_now();
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 2px;
+                for opt[i] in root.options : Rectangle {
+                    horizontal-stretch: 1.0;
+                    border-radius: 8px;
+                    background: root.selected == i ? CediniaColors.bg_surface : transparent;
+                    drop-shadow-blur: root.selected == i ? 6px : 0px;
+                    drop-shadow-offset-y: root.selected == i ? 1px : 0px;
+                    drop-shadow-color: root.selected == i ? CediniaColors.shadow_sm : transparent;
+                    animate background { duration: 140ms; }
+
+                    TouchArea {
+                        clicked => {
+                            root.selected = i;
+                            AppState.save_settings_now();
+                        }
                     }
-                }
 
-                Text {
-                    text: opt;
-                    color: root.selected == i ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                    font-size: Fonts.caption;
-                    font-weight: root.selected == i ? Fonts.bold : Fonts.regular;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                    vertical-alignment: TextVerticalAlignment.center;
-                    overflow: elide;
+                    Text {
+                        text: opt;
+                        color: root.selected == i ? CediniaColors.text_primary : CediniaColors.text_secondary;
+                        font-size: Fonts.caption;
+                        font-weight: root.selected == i ? Fonts.semibold : Fonts.regular;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: elide;
+                    }
                 }
             }
         }

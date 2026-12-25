@@ -96,19 +96,125 @@ fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String
     decode_bytes_with_mode(bytes, path, strict, false)
 }
 
-fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
-    if image.width() == 0 || image.height() == 0 {
+fn check_dimensions(width: u32, height: u32, path: &str) -> Result<(), String> {
+    if width == 0 || height == 0 {
         return Err(flc!("core_image_zero_dimensions", path = path));
     }
-    if u64::from(image.width()) * u64::from(image.height()) > u64::from(MAXIMUM_IMAGE_PIXELS) {
+    if u64::from(width) * u64::from(height) > u64::from(MAXIMUM_IMAGE_PIXELS) {
         return Err(flc!(
             "core_image_too_large",
-            width = image.width(),
-            height = image.height(),
+            width = width,
+            height = height,
             max = MAXIMUM_IMAGE_PIXELS
         ));
     }
     Ok(())
+}
+
+fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
+    check_dimensions(image.width(), image.height(), path)
+}
+
+/// Reads image dimensions from common container headers without decoding pixel data,
+/// so decompression bombs can be rejected before calling `imagia::thumbnail_file`.
+fn probe_header_dimensions(path: &str) -> Option<(u32, u32)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 32];
+    let n = file.read(&mut head).ok()?;
+    let h = head.get(..n)?;
+
+    // PNG: 8-byte signature + 4-byte length + "IHDR" + u32 BE width + u32 BE height
+    if h.get(..8) == Some(b"\x89PNG\r\n\x1a\n")
+        && h.get(12..16) == Some(b"IHDR")
+        && let (Some(wb), Some(hb)) = (h.get(16..20), h.get(20..24))
+    {
+        let w = u32::from_be_bytes(wb.try_into().ok()?);
+        let ht = u32::from_be_bytes(hb.try_into().ok()?);
+        return Some((w, ht));
+    }
+
+    // BMP: "BM" + i32 LE width/height at offsets 18/22
+    if h.get(..2) == Some(b"BM")
+        && let (Some(wb), Some(hb)) = (h.get(18..22), h.get(22..26))
+    {
+        let w = i32::from_le_bytes(wb.try_into().ok()?).unsigned_abs();
+        let ht = i32::from_le_bytes(hb.try_into().ok()?).unsigned_abs();
+        return Some((w, ht));
+    }
+
+    // WebP: "RIFF" + size + "WEBP" + chunk fourcc
+    if h.get(..4) == Some(b"RIFF")
+        && h.get(8..12) == Some(b"WEBP")
+        && let Some(fourcc) = h.get(12..16)
+    {
+        match fourcc {
+            b"VP8X" => {
+                let wb = h.get(24..27)?;
+                let hb = h.get(27..30)?;
+                let w = u32::from_le_bytes([*wb.first()?, *wb.get(1)?, *wb.get(2)?, 0]) + 1;
+                let ht = u32::from_le_bytes([*hb.first()?, *hb.get(1)?, *hb.get(2)?, 0]) + 1;
+                return Some((w, ht));
+            }
+            b"VP8 " if h.get(23..26) == Some(b"\x9d\x01\x2a") => {
+                let wb = h.get(26..28)?;
+                let hb = h.get(28..30)?;
+                let w = u32::from(u16::from_le_bytes(wb.try_into().ok()?) & 0x3FFF);
+                let ht = u32::from(u16::from_le_bytes(hb.try_into().ok()?) & 0x3FFF);
+                return Some((w, ht));
+            }
+            b"VP8L" if h.get(20) == Some(&0x2f) => {
+                let bits = u32::from_le_bytes(h.get(21..25)?.try_into().ok()?);
+                let w = (bits & 0x3FFF) + 1;
+                let ht = ((bits >> 14) & 0x3FFF) + 1;
+                return Some((w, ht));
+            }
+            _ => {}
+        }
+    }
+
+    // JPEG: scan SOF markers from offset 2
+    if h.get(..2) == Some(b"\xFF\xD8") {
+        file.seek(SeekFrom::Start(2)).ok()?;
+        let mut b = [0u8; 1];
+        for _ in 0..256 {
+            file.read_exact(&mut b).ok()?;
+            if b[0] != 0xFF {
+                continue;
+            }
+            // Skip fill 0xFF bytes
+            while b[0] == 0xFF {
+                file.read_exact(&mut b).ok()?;
+            }
+            let marker = b[0];
+            if marker == 0x00 || marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
+                continue;
+            }
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            let mut len_buf = [0u8; 2];
+            file.read_exact(&mut len_buf).ok()?;
+            let seg_len = usize::from(u16::from_be_bytes(len_buf));
+            if seg_len < 2 {
+                break;
+            }
+            if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+                if seg_len < 7 {
+                    break;
+                }
+                let mut sof = [0u8; 5];
+                file.read_exact(&mut sof).ok()?;
+                let ht = u32::from(u16::from_be_bytes([sof[1], sof[2]]));
+                let w = u32::from(u16::from_be_bytes([sof[3], sof[4]]));
+                return Some((w, ht));
+            }
+            file.seek(SeekFrom::Current((seg_len - 2) as i64)).ok()?;
+        }
+    }
+
+    None
 }
 
 fn fit_loaded_image(image: Image, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
@@ -129,17 +235,34 @@ fn fit_loaded_image(image: Image, opts: Option<ImgResizeOptions>) -> Result<Load
 }
 
 fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    if let Some((orig_w, orig_h)) = probe_header_dimensions(path) {
+        check_dimensions(orig_w, orig_h, path)?;
+    }
+
     if let Some(opts) = opts {
         check_file_size(path)?;
         let fast_result = panic::catch_unwind(|| imagia::thumbnail_file(path, opts.max_width, opts.max_height));
-        if let Ok(Ok(thumbnail)) = fast_result
-            && check_image_size(&thumbnail.image, path).is_ok()
-        {
-            return Ok(LoadedImage {
-                image: thumbnail.image,
-                original_width: thumbnail.original_width,
-                original_height: thumbnail.original_height,
-            });
+        if let Ok(Ok(thumbnail)) = fast_result {
+            // Reject oversized originals explicitly instead of falling through to full decode.
+            if u64::from(thumbnail.original_width) * u64::from(thumbnail.original_height)
+                > u64::from(MAXIMUM_IMAGE_PIXELS)
+            {
+                return Err(flc!(
+                    "core_image_too_large",
+                    width = thumbnail.original_width,
+                    height = thumbnail.original_height,
+                    max = MAXIMUM_IMAGE_PIXELS
+                ));
+            }
+            if check_dimensions(thumbnail.original_width, thumbnail.original_height, path).is_ok()
+                && check_image_size(&thumbnail.image, path).is_ok()
+            {
+                return Ok(LoadedImage {
+                    image: thumbnail.image,
+                    original_width: thumbnail.original_width,
+                    original_height: thumbnail.original_height,
+                });
+            }
         }
     }
 
@@ -169,6 +292,9 @@ pub fn load_image_from_path_lenient(path: &str, opts: Option<ImgResizeOptions>) 
     };
 
     panic::catch_unwind(|| {
+        if let Some((orig_w, orig_h)) = probe_header_dimensions(path) {
+            check_dimensions(orig_w, orig_h, path)?;
+        }
         let bytes = read_image_file(path)?;
         let image = decode_bytes_with_mode(&bytes, Path::new(path), false, true)?;
         check_image_size(&image, path)?;

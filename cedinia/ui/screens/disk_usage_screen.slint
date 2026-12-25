@@ -31,118 +31,152 @@ component DiskUsageRowItem {
         @image-url("../../icons/krokiet_type_other.svg"),
     ];
 
-    height: 56px;
+    height: 62px;
 
     Rectangle {
-        background: root.is_even ? CediniaColors.bg_card : CediniaColors.bg_primary;
+        background: transparent;
 
         Rectangle {
-            x: 0px;
-            width: parent.width * root.entry.fraction;
-            background: root.entry.color.with-alpha(0.28);
-        }
+            x: 12px;
+            y: 3px;
+            width: max(0px, parent.width - 24px);
+            height: max(0px, parent.height - 6px);
+            border-radius: 14px;
+            background: CediniaColors.bg_card;
+            clip: true;
 
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: root.entry.has_menu ? 44px : 12px;
-            spacing: 10px;
-
-            Image {
-                source: root.icons[root.entry.category];
-                colorize: root.entry.is_directory ? CediniaColors.accent : root.entry.color;
-                width: 26px;
-                height: 26px;
-                y: (parent.height - self.height) / 2;
+            Rectangle {
+                x: 0px;
+                width: parent.width * root.entry.fraction;
+                height: parent.height;
+                border-radius: 14px;
+                background: root.entry.color.with-alpha(0.18);
             }
 
-            VerticalLayout {
-                horizontal-stretch: 1.0;
-                alignment: LayoutAlignment.center;
-                spacing: 2px;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: root.entry.has_menu ? 46px : 14px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: (root.entry.is_directory ? CediniaColors.accent : root.entry.color).with-alpha(CediniaColors.tool_icon_circle_alpha);
+                        Image {
+                            source: root.icons[root.entry.category];
+                            colorize: root.entry.is_directory ? CediniaColors.accent : root.entry.color;
+                            width: 20px;
+                            height: 20px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1.0;
+                    alignment: LayoutAlignment.center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.entry.name;
+                        color: CediniaColors.text_primary;
+                        font-size: Fonts.body_lg;
+                        font-weight: Fonts.semibold;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.entry.detail_text;
+                        color: CediniaColors.text_secondary;
+                        font-size: Fonts.caption;
+                        overflow: elide;
+                    }
+                }
 
                 Text {
-                    text: root.entry.name;
+                    text: root.entry.size_text;
                     color: CediniaColors.text_primary;
-                    font-size: Fonts.label_lg;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.entry.detail_text;
-                    color: CediniaColors.text_secondary;
                     font-size: Fonts.body;
-                    overflow: elide;
+                    font-weight: Fonts.semibold;
+                    vertical-alignment: TextVerticalAlignment.center;
                 }
             }
 
-            Text {
-                text: root.entry.size_text;
-                color: CediniaColors.text_primary;
-                font-size: Fonts.body_lg;
-                font-weight: Fonts.bold;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
+            TouchArea { clicked => { root.tapped(); } }
 
-        }
+            if root.entry.has_menu : Rectangle {
+                x: parent.width - self.width;
+                width: 44px;
 
-        TouchArea { clicked => { root.tapped(); } }
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    spacing: 3px;
 
-        if root.entry.has_menu : Rectangle {
-            x: parent.width - self.width;
-            width: 44px;
-
-            VerticalLayout {
-                alignment: LayoutAlignment.center;
-                spacing: 4px;
-
-                for _dot in 3 : Rectangle {
-                    width: 4px;
-                    height: 4px;
-                    x: (parent.width - self.width) / 2;
-                    border-radius: 2px;
-                    background: CediniaColors.accent;
+                    for _dot in 3 : Rectangle {
+                        width: 4px;
+                        height: 4px;
+                        x: (parent.width - self.width) / 2;
+                        border-radius: 2px;
+                        background: CediniaColors.text_secondary;
+                    }
                 }
-            }
 
-            TouchArea { clicked => { root.menu_requested(); } }
+                TouchArea { clicked => { root.menu_requested(); } }
+            }
         }
     }
 }
 
 component Breadcrumb {
-    height: 44px;
+    height: 42px;
 
     Rectangle {
-        background: CediniaColors.bg_surface;
+        background: CediniaColors.bg_primary;
 
         Flickable {
             content-width: segments.preferred-width;
             interactive: segments.preferred-width > self.width;
 
             segments := HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 2px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 4px;
 
-                for segment[level] in DiskUsageState.breadcrumb : TouchArea {
-                    clicked => { DiskUsageState.breadcrumb_tapped(level); }
-                    min-width: label.preferred-width + (level == 0 ? 16px : 32px);
+                for segment[level] in DiskUsageState.breadcrumb : VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 15px;
+                        background: level == DiskUsageState.breadcrumb.length - 1
+                            ? CediniaColors.accent_muted
+                            : CediniaColors.bg_surface;
+                        width: label.preferred-width + (level == 0 ? 22px : 32px);
 
-                    if level != 0 : Image {
-                        source: Icons.chevron_right;
-                        colorize: CediniaColors.text_secondary;
-                        x: 4px;
-                        y: (parent.height - self.height) / 2;
-                        width: 14px;
-                        height: 14px;
-                    }
-                    label := Text {
-                        x: level == 0 ? 8px : 20px;
-                        text: segment;
-                        color: level == DiskUsageState.breadcrumb.length - 1 ? CediniaColors.accent_light : CediniaColors.text_secondary;
-                        font-size: Fonts.body_lg;
-                        font-weight: level == DiskUsageState.breadcrumb.length - 1 ? Fonts.bold : Fonts.regular;
-                        vertical-alignment: TextVerticalAlignment.center;
-                        height: parent.height;
+                        TouchArea {
+                            clicked => { DiskUsageState.breadcrumb_tapped(level); }
+                        }
+
+                        if level != 0 : Image {
+                            source: Icons.chevron_right;
+                            colorize: CediniaColors.text_disabled;
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            width: 12px;
+                            height: 12px;
+                        }
+                        label := Text {
+                            x: level == 0 ? 11px : 21px;
+                            text: segment;
+                            color: level == DiskUsageState.breadcrumb.length - 1 ? CediniaColors.accent_light : CediniaColors.text_secondary;
+                            font-size: Fonts.caption;
+                            font-weight: level == DiskUsageState.breadcrumb.length - 1 ? Fonts.bold : Fonts.regular;
+                            vertical-alignment: TextVerticalAlignment.center;
+                            height: parent.height;
+                        }
                     }
                 }
             }
@@ -155,25 +189,32 @@ export component DiskUsageScreen {
         spacing: 0px;
 
         if DiskUsageState.has_results : Rectangle {
-            height: 52px;
-            background: CediniaColors.bg_elevated;
-            border-width: 1px;
-            border-color: CediniaColors.divider;
+            height: 50px;
+            background: CediniaColors.bg_primary;
 
-            HorizontalLayout {
-                padding: 8px;
-                padding-left: 12px;
-                spacing: 8px;
+            Rectangle {
+                x: 12px;
+                y: 4px;
+                width: max(0px, parent.width - 24px);
+                height: max(0px, parent.height - 8px);
+                border-radius: 14px;
+                background: CediniaColors.bg_surface;
 
-                Text {
-                    text: DiskUsageState.summary_text;
-                    color: CediniaColors.text_secondary;
-                    font-size: Fonts.body_lg;
-                    horizontal-stretch: 1.0;
-                    vertical-alignment: TextVerticalAlignment.center;
-                    overflow: elide;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 8px;
+
+                    Text {
+                        text: DiskUsageState.summary_text;
+                        color: CediniaColors.text_secondary;
+                        font-size: Fonts.body;
+                        font-weight: Fonts.semibold;
+                        horizontal-stretch: 1.0;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: elide;
+                    }
                 }
-
             }
         }
 
@@ -214,16 +255,16 @@ export component DiskUsageScreen {
         width: root.width;
         height: root.height;
         z: 55;
-        card_max_width: 320px;
-        card_radius: 14px;
-        card_padding: 14px;
-        card_spacing: 6px;
+        card_max_width: 336px;
+        card_radius: 24px;
+        card_padding: 20px;
+        card_spacing: 8px;
         dismissed => { DiskUsageState.menu_visible = false; }
 
         Text {
             text: DiskUsageState.menu_name;
             color: CediniaColors.text_primary;
-            font-size: Fonts.body_lg;
+            font-size: Fonts.title;
             font-weight: Fonts.bold;
             horizontal-alignment: TextHorizontalAlignment.center;
             wrap: word-wrap;
@@ -231,15 +272,16 @@ export component DiskUsageScreen {
         Text {
             text: DiskUsageState.menu_parent;
             color: CediniaColors.text_disabled;
-            font-size: Fonts.micro;
+            font-size: Fonts.caption;
             horizontal-alignment: TextHorizontalAlignment.center;
             wrap: word-wrap;
         }
         TouchButton {
             label: Translations.ctx_open_file_text;
-            min_h: 44px;
-            bg: CediniaColors.bg_surface;
-            fg: CediniaColors.text_primary;
+            min_h: 46px;
+            radius: 14px;
+            bg: CediniaColors.accent_muted;
+            fg: CediniaColors.accent_light;
             horizontal-stretch: 1.0;
             clicked => {
                 DiskUsageState.menu_visible = false;
@@ -252,9 +294,10 @@ export component DiskUsageScreen {
         }
         TouchButton {
             label: Translations.ctx_open_folder_text;
-            min_h: 44px;
-            bg: CediniaColors.bg_surface;
-            fg: CediniaColors.accent_light;
+            min_h: 46px;
+            radius: 14px;
+            bg: CediniaColors.bg_elevated;
+            fg: CediniaColors.text_primary;
             horizontal-stretch: 1.0;
             clicked => {
                 DiskUsageState.menu_visible = false;
@@ -263,7 +306,8 @@ export component DiskUsageScreen {
         }
         TouchButton {
             label: Translations.delete_text;
-            min_h: 44px;
+            min_h: 46px;
+            radius: 14px;
             bg: CediniaColors.danger;
             fg: CediniaColors.fg_on_danger;
             horizontal-stretch: 1.0;
@@ -274,9 +318,10 @@ export component DiskUsageScreen {
         }
         TouchButton {
             label: Translations.close_text;
-            min_h: 40px;
-            bg: CediniaColors.bg_elevated;
-            fg: CediniaColors.text_disabled;
+            min_h: 44px;
+            radius: 14px;
+            bg: CediniaColors.bg_elevated.with-alpha(0.6);
+            fg: CediniaColors.text_secondary;
             horizontal-stretch: 1.0;
             clicked => { DiskUsageState.menu_visible = false; }
         }
@@ -289,11 +334,11 @@ export component DiskUsageScreen {
         z: 56;
         strong_scrim: true;
         dismissible: false;
-        card_max_width: 400px;
+        card_max_width: 360px;
         side_margin: 32px;
-        card_radius: 14px;
-        card_padding: 20px;
-        card_spacing: 12px;
+        card_radius: 24px;
+        card_padding: 22px;
+        card_spacing: 16px;
 
         Text {
             text: DiskUsageState.confirm_message;
@@ -304,19 +349,21 @@ export component DiskUsageScreen {
             horizontal-alignment: TextHorizontalAlignment.center;
         }
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 10px;
             TouchButton {
                 label: Translations.cancel_text;
                 horizontal-stretch: 1.0;
-                min_h: 44px;
-                bg: CediniaColors.bg_surface;
-                fg: CediniaColors.text_secondary;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.bg_elevated;
+                fg: CediniaColors.text_primary;
                 clicked => { DiskUsageState.confirm_visible = false; }
             }
             TouchButton {
                 label: Translations.delete_text;
                 horizontal-stretch: 1.0;
-                min_h: 44px;
+                min_h: 48px;
+                radius: 14px;
                 bg: CediniaColors.danger;
                 fg: CediniaColors.fg_on_danger;
                 clicked => {

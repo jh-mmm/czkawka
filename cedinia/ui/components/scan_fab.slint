@@ -4,21 +4,28 @@ import { ScanState } from "../globals/common.slint";
 import { AppState } from "../globals/app_state.slint";
 
 export component ScanFab inherits Rectangle {
-    width: 56px;
-    height: 56px;
-    border-radius: 28px;
+    width: 58px;
+    height: 58px;
+    border-radius: 29px;
     background: !AppState.storage_permission_granted
         ? CediniaColors.text_disabled
         : AppState.scan_state == ScanState.Scanning
             ? CediniaColors.warning
             : AppState.scan_state == ScanState.Stopping
-                ? CediniaColors.warning.with-alpha(0.5)
-                : CediniaColors.accent;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: CediniaColors.shadow_md;
-    animate background { duration: 200ms; }
+                ? CediniaColors.warning.with-alpha(0.55)
+                : ta.pressed
+                    ? CediniaColors.accent.darker(0.1)
+                    : CediniaColors.accent;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: !AppState.storage_permission_granted
+        ? CediniaColors.shadow_md
+        : AppState.scan_state == ScanState.Scanning || AppState.scan_state == ScanState.Stopping
+            ? CediniaColors.warning.with-alpha(0.42)
+            : CediniaColors.accent.with-alpha(0.42);
+    animate background { duration: 180ms; }
 
-    TouchArea {
+    ta := TouchArea {
         enabled: AppState.storage_permission_granted && AppState.scan_state != ScanState.Stopping;
         clicked => {
             if (AppState.scan_state == ScanState.Scanning) {
@@ -32,9 +39,11 @@ export component ScanFab inherits Rectangle {
     Image {
         source: AppState.scan_state == ScanState.Scanning || AppState.scan_state == ScanState.Stopping
             ? Icons.stop : Icons.play;
-        colorize: (!AppState.storage_permission_granted || AppState.scan_state == ScanState.Stopping) ? CediniaColors.fg_on_accent_disabled : CediniaColors.fg_on_accent;
-        width: 26px;
-        height: 26px;
+        colorize: (!AppState.storage_permission_granted || AppState.scan_state == ScanState.Stopping)
+            ? CediniaColors.fg_on_accent_disabled
+            : CediniaColors.fg_on_accent;
+        width: 24px;
+        height: 24px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }

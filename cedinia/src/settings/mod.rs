@@ -460,61 +460,53 @@ pub fn collect_settings_from_gui(win: &MainWindow) -> CediniaSettings {
         allowed_extensions: g.get_allowed_extensions().to_string(),
         excluded_extensions: g.get_excluded_extensions().to_string(),
         use_dark_theme: g.get_use_dark_theme(),
-        duplicates_check_method: items
-            .duplicates_check_method
-            .get(d.get_check_method() as usize)
-            .map_or_else(
-                || panic!("Invalid check_method idx {} in GUI", d.get_check_method()),
-                |e| e.config_name.clone(),
-            ),
-        duplicates_hash_type: items.duplicates_hash_type.get(d.get_hash_type() as usize).map_or_else(
-            || panic!("Invalid hash_type idx {} in GUI", d.get_hash_type()),
-            |e| e.config_name.clone(),
+        duplicates_check_method: StringComboBoxItems::config_name_from_idx(
+            &items.duplicates_check_method,
+            d.get_check_method(),
+            "hash",
         ),
-        similar_images_similarity_preset: items
-            .similarity_preset
-            .get(si.get_similarity_preset() as usize)
-            .map_or_else(
-                || panic!("Invalid similarity_preset idx {} in GUI", si.get_similarity_preset()),
-                |e| e.config_name.clone(),
-            ),
-        similar_images_hash_size: items.hash_size.get(si.get_hash_size_idx() as usize).map_or_else(
-            || panic!("Invalid hash_size_idx {} in GUI", si.get_hash_size_idx()),
-            |e| e.config_name.clone(),
+        duplicates_hash_type: StringComboBoxItems::config_name_from_idx(
+            &items.duplicates_hash_type,
+            d.get_hash_type(),
+            "blake3",
         ),
-        similar_images_hash_alg: items.hash_alg.get(si.get_hash_alg_idx() as usize).map_or_else(
-            || panic!("Invalid hash_alg_idx {} in GUI", si.get_hash_alg_idx()),
-            |e| e.config_name.clone(),
+        similar_images_similarity_preset: StringComboBoxItems::config_name_from_idx(
+            &items.similarity_preset,
+            si.get_similarity_preset(),
+            "medium",
         ),
-        similar_images_image_filter: items.image_filter.get(si.get_image_filter_idx() as usize).map_or_else(
-            || panic!("Invalid image_filter_idx {} in GUI", si.get_image_filter_idx()),
-            |e| e.config_name.clone(),
+        similar_images_hash_size: StringComboBoxItems::config_name_from_idx(
+            &items.hash_size,
+            si.get_hash_size_idx(),
+            "8",
         ),
-        similar_images_geometric_invariance: items
-            .image_geometric_invariance
-            .get(si.get_geometric_invariance_idx() as usize)
-            .map_or_else(
-                || {
-                    panic!(
-                        "Invalid geometric_invariance_idx {} in GUI",
-                        si.get_geometric_invariance_idx()
-                    )
-                },
-                |e| e.config_name.clone(),
-            ),
+        similar_images_hash_alg: StringComboBoxItems::config_name_from_idx(
+            &items.hash_alg,
+            si.get_hash_alg_idx(),
+            "phash",
+        ),
+        similar_images_image_filter: StringComboBoxItems::config_name_from_idx(
+            &items.image_filter,
+            si.get_image_filter_idx(),
+            "lanczos3",
+        ),
+        similar_images_geometric_invariance: StringComboBoxItems::config_name_from_idx(
+            &items.image_geometric_invariance,
+            si.get_geometric_invariance_idx(),
+            "off",
+        ),
         similar_images_ignore_same_size: si.get_ignore_same_size(),
         similar_images_ignore_same_resolution: si.get_ignore_same_resolution(),
         gallery_image_fit_cover: si.get_gallery_image_fit_cover(),
-        big_files_search_mode: items
-            .biggest_files_method
-            .get(bfiles.get_search_mode_idx() as usize)
-            .map_or_else(
-                || panic!("Invalid search_mode_idx {} in GUI", bfiles.get_search_mode_idx()),
-                |e| e.config_name.clone(),
-            ),
-        big_files_count: items.big_files_count.get(bfiles.get_count_idx() as usize).map_or_else(
-            || panic!("Invalid count_idx {} in GUI", bfiles.get_count_idx()),
-            |e| e.config_name.clone(),
+        big_files_search_mode: StringComboBoxItems::config_name_from_idx(
+            &items.biggest_files_method,
+            bfiles.get_search_mode_idx(),
+            "biggest",
+        ),
+        big_files_count: StringComboBoxItems::config_name_from_idx(
+            &items.big_files_count,
+            bfiles.get_count_idx(),
+            "10000",
         ),
         same_music_title: sm.get_title(),
         same_music_artist: sm.get_artist(),
@@ -523,18 +515,11 @@ pub fn collect_settings_from_gui(win: &MainWindow) -> CediniaSettings {
         same_music_genre: sm.get_genre(),
         same_music_bitrate: sm.get_bitrate(),
         same_music_approximate: sm.get_approximate(),
-        same_music_check_method: items
-            .same_music_check_method
-            .get(sm.get_check_method_idx() as usize)
-            .map_or_else(
-                || {
-                    panic!(
-                        "Invalid same_music_check_method_idx {} in GUI",
-                        sm.get_check_method_idx()
-                    )
-                },
-                |e| e.config_name.clone(),
-            ),
+        same_music_check_method: StringComboBoxItems::config_name_from_idx(
+            &items.same_music_check_method,
+            sm.get_check_method_idx(),
+            "tags",
+        ),
         broken_files_audio: bf.get_check_audio(),
         broken_files_pdf: bf.get_check_pdf(),
         broken_files_archive: bf.get_check_archive(),

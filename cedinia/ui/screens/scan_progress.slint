@@ -6,67 +6,78 @@ import { Translations } from "../globals/translations.slint";
 
 export component ScanProgressBar {
     visible: AppState.scan_state == ScanState.Scanning;
-    height: self.visible ? 52px : 0px;
+    height: self.visible ? 62px : 0px;
     animate height { duration: 200ms; easing: ease; }
 
     Rectangle {
-        background: CediniaColors.bg_surface;
-        border-width: 1px;
-        border-color: CediniaColors.divider;
+        background: CediniaColors.bg_primary;
 
-        VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            spacing: 4px;
+        Rectangle {
+            x: 12px;
+            y: 4px;
+            width: max(0px, parent.width - 24px);
+            height: max(0px, parent.height - 10px);
+            border-radius: 16px;
+            background: CediniaColors.bg_surface;
+            drop-shadow-blur: 10px;
+            drop-shadow-offset-y: 2px;
+            drop-shadow-color: CediniaColors.shadow_sm;
 
-            HorizontalLayout {
-                Text {
-                    text: AppState.progress.step_name != "" ? AppState.progress.step_name : Translations.scanning_fallback_text;
-                    color: CediniaColors.text_secondary;
-                    font-size: Fonts.body;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                alignment: LayoutAlignment.center;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: AppState.progress.step_name != "" ? AppState.progress.step_name : Translations.scanning_fallback_text;
+                        color: CediniaColors.text_primary;
+                        font-size: Fonts.body;
+                        font-weight: Fonts.semibold;
+                        horizontal-stretch: 1.0;
+                        overflow: elide;
+                    }
+
+                    if !AppState.progress.is_indeterminate : Text {
+                        text: AppState.progress.current_progress + "%";
+                        color: CediniaColors.accent_light;
+                        font-size: Fonts.body;
+                        font-weight: Fonts.bold;
+                    }
+                    if AppState.progress.is_indeterminate : Text {
+                        text: "...";
+                        color: CediniaColors.accent_light;
+                        font-size: Fonts.body;
+                        font-weight: Fonts.bold;
+                    }
+                }
+
+                if !AppState.progress.is_indeterminate : Rectangle {
                     horizontal-stretch: 1.0;
-                    overflow: elide;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: CediniaColors.bg_elevated;
+
+                    Rectangle {
+                        x: 0;
+                        height: parent.height;
+                        width: parent.width * AppState.progress.current_progress / 100;
+                        border-radius: 3px;
+                        background: CediniaColors.accent;
+                        animate width { duration: 280ms; easing: ease-out; }
+                    }
                 }
 
-                if !AppState.progress.is_indeterminate : Text {
-                    text: AppState.progress.current_progress + "%";
-                    color: CediniaColors.accent_light;
-                    font-size: Fonts.body;
-                    font-weight: Fonts.bold;
+                if AppState.progress.is_indeterminate : Rectangle {
+                    horizontal-stretch: 1.0;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: CediniaColors.accent_muted;
                 }
-                if AppState.progress.is_indeterminate : Text {
-                    text: "...";
-                    color: CediniaColors.text_disabled;
-                    font-size: Fonts.body;
-                    font-weight: Fonts.bold;
-                }
-            }
-
-
-            if !AppState.progress.is_indeterminate : Rectangle {
-                horizontal-stretch: 1.0;
-                height: 4px;
-                border-radius: 2px;
-                background: CediniaColors.bg_elevated;
-
-                Rectangle {
-                    x: 0;
-                    height: parent.height;
-                    width: parent.width * AppState.progress.current_progress / 100;
-                    border-radius: 2px;
-                    background: CediniaColors.accent;
-                    animate width { duration: 300ms; easing: ease-out; }
-                }
-            }
-
-
-            if AppState.progress.is_indeterminate : Rectangle {
-                horizontal-stretch: 1.0;
-                height: 4px;
-                border-radius: 2px;
-                background: CediniaColors.accent.with-alpha(0.35);
             }
         }
     }

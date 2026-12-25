@@ -4,32 +4,43 @@ import { CediniaColors } from "../../globals/colors.slint";
 export component ToolGroupHeader inherits Rectangle {
     in property <string> label;
     in property <image>  icon;
+    in property <color>  icon_color: CediniaColors.accent;
 
-    height: 40px;
-    background: CediniaColors.accent_muted;
+    height: 46px;
+    background: CediniaColors.bg_primary;
 
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-
+        padding-top: 12px;
+        padding-bottom: 4px;
         spacing: 8px;
+
         if root.icon.width > 0 : VerticalLayout {
             alignment: LayoutAlignment.center;
             horizontal-stretch: 0.0;
-            Image {
-                source: root.icon;
-                colorize: CediniaColors.accent_light;
-                width: 18px;
-                height: 18px;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 8px;
+                background: root.icon_color.with-alpha(CediniaColors.tool_icon_circle_alpha);
+                Image {
+                    source: root.icon;
+                    colorize: root.icon_color;
+                    width: 15px;
+                    height: 15px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
             }
         }
         Text {
             text: root.label;
-            color: CediniaColors.accent_light;
+            color: CediniaColors.text_secondary;
             font-size: Fonts.body;
             font-weight: Fonts.bold;
             vertical-alignment: TextVerticalAlignment.center;
-            letter-spacing: 0.8px;
+            letter-spacing: 0.3px;
         }
     }
 }

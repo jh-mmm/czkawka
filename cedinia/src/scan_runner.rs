@@ -72,6 +72,12 @@ impl Default for CommonFilters {
 }
 
 #[derive(Debug)]
+pub struct ScanCommand {
+    pub scan_id: u32,
+    pub request: ScanRequest,
+}
+
+#[derive(Debug)]
 pub enum ScanRequest {
     DuplicateFiles {
         dirs: Vec<PathBuf>,
@@ -212,9 +218,9 @@ impl Drop for ScanWakeLock {
     }
 }
 
-pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanRequest>, Arc<AtomicBool>) {
+pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanCommand>, Arc<AtomicBool>) {
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let (req_tx, req_rx) = unbounded::<ScanRequest>();
+    let (req_tx, req_rx) = unbounded::<ScanCommand>();
     thread::Builder::new()
         .name("cedinia-scanner".into())
         .spawn({
@@ -225,19 +231,19 @@ pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanRequest>, A
     (req_tx, stop_flag)
 }
 
-fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, handler: H, stop_flag: &Arc<AtomicBool>) {
+fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanCommand>, handler: H, stop_flag: &Arc<AtomicBool>) {
     use std::sync::atomic::Ordering;
-    let mut scan_id: u32 = 0;
 
     let handler = Arc::new(handler);
 
-    while let Ok(req) = req_rx.recv() {
+    while let Ok(cmd) = req_rx.recv() {
+        let scan_id = cmd.scan_id;
+        let req = cmd.request;
         if matches!(req, ScanRequest::Stop) {
             stop_flag.store(true, Ordering::Relaxed);
             continue;
         }
 
-        scan_id += 1;
         #[cfg(target_os = "android")]
         let _wakelock = ScanWakeLock::acquire();
 

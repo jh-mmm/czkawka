@@ -91,68 +91,171 @@ pub(crate) fn build_gallery_groups(items: &[FileItem], placeholder: &slint::Imag
 }
 
 pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &std::collections::HashSet<String>) {
-    let groups = win.get_similar_images_groups();
-    let old_flat = win.get_similar_images_model();
-    let mut new_groups: Vec<SimilarGroupCard> = Vec::new();
-    let mut new_flat: Vec<FileEntry> = Vec::new();
+    use crate::common::{IntDataSimilarImages, StrDataSimilarImages};
 
-    for gi in 0..groups.row_count() {
-        if let Some(group) = groups.row_data(gi) {
-            let surviving: Vec<_> = (0..group.items.row_count())
-                .filter_map(|ii| group.items.row_data(ii))
-                .filter(|item| !deleted.contains(item.full_path.as_str()))
-                .map(|mut item| {
-                    item.checked = false;
-                    item
-                })
-                .collect();
+    let groups_rc = win.get_similar_images_groups();
+    let flat_rc = win.get_similar_images_model();
 
-            // Drop singleton groups (fewer than 2 surviving images) or groups left with only reference images.
-            if surviving.len() < 2 || surviving.iter().all(|item| item.is_reference) {
-                continue;
+    let (Some(groups_vm), Some(flat_vm)) = (
+        groups_rc.as_any().downcast_ref::<VecModel<SimilarGroupCard>>(),
+        flat_rc.as_any().downcast_ref::<VecModel<FileEntry>>(),
+    ) else {
+        return;
+    };
+
+    let mut gi = 0usize;
+    let mut flat_cursor = 0usize;
+
+    // Mutate `groups_vm` and `flat_vm` in place so ListView preserves the user's scroll position.
+    while gi < groups_vm.row_count() {
+        let Some(mut group) = groups_vm.row_data(gi) else {
+            gi += 1;
+            continue;
+        };
+        let old_count = group.items.row_count();
+        let mut any_deleted = false;
+        let mut anchor_deleted = false;
+        let mut surviving_indices: Vec<usize> = Vec::with_capacity(old_count);
+
+        for ii in 0..old_count {
+            if let Some(item) = group.items.row_data(ii) {
+                if deleted.contains(item.full_path.as_str()) {
+                    any_deleted = true;
+                    if ii == 0 {
+                        anchor_deleted = true;
+                    }
+                } else {
+                    surviving_indices.push(ii);
+                }
             }
-
-            let updated_label = SharedString::from(crate::flc!("similar_images_group_header", count = surviving.len()));
-
-            new_flat.push(FileEntry {
-                checked: false,
-                is_header: true,
-                is_reference: false,
-                val_str: ModelRc::new(VecModel::from(vec![
-                    updated_label.clone(),
-                    SharedString::default(),
-                    SharedString::default(),
-                    SharedString::default(),
-                ])),
-                val_int: ModelRc::new(VecModel::from(Vec::new())),
-            });
-
-            let mut final_items: Vec<SimilarImageItem> = Vec::new();
-            for mut item in surviving {
-                let old_val_int = usize::try_from(item.flat_idx)
-                    .ok()
-                    .and_then(|idx| old_flat.row_data(idx))
-                    .map_or_else(|| ModelRc::new(VecModel::from(Vec::new())), |e| e.val_int);
-                item.flat_idx = new_flat.len() as i32;
-                new_flat.push(FileEntry {
-                    checked: false,
-                    is_header: false,
-                    is_reference: item.is_reference,
-                    val_str: item.val_str.clone(),
-                    val_int: old_val_int,
-                });
-                final_items.push(item);
-            }
-
-            new_groups.push(SimilarGroupCard {
-                label: updated_label,
-                items: ModelRc::new(VecModel::from(final_items)),
-            });
         }
+
+        if !any_deleted {
+            // Shift `flat_idx` if earlier groups shrank, and clear checked flags in place.
+            for ii in 0..old_count {
+                let target_flat = flat_cursor + 1 + ii;
+                if let Some(mut item) = group.items.row_data(ii) {
+                    let needs_update = item.checked || item.flat_idx != target_flat as i32;
+                    if needs_update {
+                        item.checked = false;
+                        item.flat_idx = target_flat as i32;
+                        group.items.set_row_data(ii, item);
+                    }
+                }
+                if let Some(mut fe) = flat_vm.row_data(target_flat)
+                    && fe.checked
+                {
+                    fe.checked = false;
+                    flat_vm.set_row_data(target_flat, fe);
+                }
+            }
+            flat_cursor += 1 + old_count;
+            gi += 1;
+            continue;
+        }
+
+        let all_ref = surviving_indices
+            .iter()
+            .all(|&ii| group.items.row_data(ii).is_some_and(|it| it.is_reference));
+
+        if surviving_indices.len() < 2 || all_ref {
+            groups_vm.remove(gi);
+            let remove_len = 1 + old_count;
+            for _ in 0..remove_len {
+                if flat_cursor < flat_vm.row_count() {
+                    flat_vm.remove(flat_cursor);
+                }
+            }
+            continue;
+        }
+
+        // Remove deleted entries from `group.items` and `flat_vm` from back to front so indices stay valid.
+        if let Some(items_vm) = group.items.as_any().downcast_ref::<VecModel<SimilarImageItem>>() {
+            for ii in (0..old_count).rev() {
+                let is_del = items_vm
+                    .row_data(ii)
+                    .is_some_and(|it| deleted.contains(it.full_path.as_str()));
+                if is_del {
+                    items_vm.remove(ii);
+                    let flat_row = flat_cursor + 1 + ii;
+                    if flat_row < flat_vm.row_count() {
+                        flat_vm.remove(flat_row);
+                    }
+                }
+            }
+        }
+
+        let new_count = group.items.row_count();
+        let updated_label = SharedString::from(crate::flc!("similar_images_group_header", count = new_count));
+        group.label = updated_label.clone();
+
+        // Update header label in flat_vm.
+        if let Some(mut header_fe) = flat_vm.row_data(flat_cursor) {
+            if let Some(str_vm) = header_fe.val_str.as_any().downcast_ref::<VecModel<SharedString>>()
+                && str_vm.row_count() > 0
+            {
+                str_vm.set_row_data(0, updated_label);
+            } else {
+                header_fe.val_str = ModelRc::new(VecModel::from(vec![
+                    updated_label,
+                    SharedString::default(),
+                    SharedString::default(),
+                    SharedString::default(),
+                ]));
+                flat_vm.set_row_data(flat_cursor, header_fe);
+            }
+        }
+
+        // If the previous anchor image was deleted, recompute displayed distances relative to the
+        // new anchor at index 0 using the retained hashes from the latest scan.
+        let new_anchor_path = if anchor_deleted {
+            group.items.row_data(0).map(|it| it.full_path.to_string())
+        } else {
+            None
+        };
+
+        for ii in 0..new_count {
+            let target_flat = flat_cursor + 1 + ii;
+            if let Some(mut item) = group.items.row_data(ii) {
+                item.checked = false;
+                item.flat_idx = target_flat as i32;
+                if let Some(ref anchor_p) = new_anchor_path
+                    && let Some((diff, total_bits)) =
+                        crate::scanners::cached_hash_distance(anchor_p, item.full_path.as_str())
+                    && let Some(fe) = flat_vm.row_data(target_flat)
+                {
+                    let w = fe
+                        .val_int
+                        .row_data(IntDataSimilarImages::Width as usize)
+                        .unwrap_or(0) as u32;
+                    let h = fe
+                        .val_int
+                        .row_data(IntDataSimilarImages::Height as usize)
+                        .unwrap_or(0) as u32;
+                    let dims = crate::scanners::format_similar_dims_display(w, h, diff, total_bits, ii == 0);
+                    let dims_ss = SharedString::from(dims);
+                    item.val_str
+                        .set_row_data(StrDataSimilarImages::DimsDisplay as usize, dims_ss.clone());
+                    fe.val_str
+                        .set_row_data(StrDataSimilarImages::DimsDisplay as usize, dims_ss);
+                    fe.val_int
+                        .set_row_data(IntDataSimilarImages::Diff as usize, diff as i32);
+                }
+                group.items.set_row_data(ii, item);
+            }
+            if let Some(mut fe) = flat_vm.row_data(target_flat)
+                && fe.checked
+            {
+                fe.checked = false;
+                flat_vm.set_row_data(target_flat, fe);
+            }
+        }
+
+        groups_vm.set_row_data(gi, group);
+        flat_cursor += 1 + new_count;
+        gi += 1;
     }
 
-    win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
-    win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
     crate::ignored_similar_images::clear_undo_buffer();
     let state = win.global::<AppState>();
     state.set_selected_count(0);

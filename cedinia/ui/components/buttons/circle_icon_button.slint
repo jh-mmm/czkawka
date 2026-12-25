@@ -2,10 +2,11 @@ import { CediniaColors } from "../../globals/colors.slint";
 
 export component CircleIconButton {
     in property <image>  icon;
-    in property <length> size: 40px;
+    in property <length> size: 36px;
     in property <length> icon_size: 18px;
     in property <color>  tint: CediniaColors.text_secondary;
-    in property <color>  hover_bg: CediniaColors.accent.with-alpha(0.15);
+    in property <color>  bg: transparent;
+    in property <color>  hover_bg: CediniaColors.ripple;
     callback clicked;
 
     horizontal-stretch: 0.0;
@@ -15,7 +16,13 @@ export component CircleIconButton {
 
     Rectangle {
         border-radius: root.size / 2;
-        background: ta.has-hover ? root.hover_bg : transparent;
+        background: ta.pressed
+            ? root.hover_bg.darker(0.06)
+            : ta.has-hover
+                ? root.hover_bg
+                : root.bg;
+        animate background { duration: 100ms; }
+
         ta := TouchArea {
             clicked => { root.clicked(); }
         }

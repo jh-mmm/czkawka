@@ -1,3 +1,4 @@
+import { Icons } from "../../globals/icons.slint";
 import { Fonts } from "../../globals/fonts.slint";
 import { CediniaColors } from "../../globals/colors.slint";
 import { AppState } from "../../globals/app_state.slint";
@@ -9,8 +10,6 @@ export component DropdownRow {
     in-out property <int>  selected;
     callback changed_selection(int);
 
-    // Inline accordion - no PopupWindow, so the parent Flickable handles
-    // all scrolling through the options without "close on outside touch" issues.
     property <bool> expanded: false;
 
     VerticalLayout {
@@ -20,7 +19,11 @@ export component DropdownRow {
             height: root.label == ""
                 ? (root.description == "" ? 56px : 72px)
                 : max(56px, hdr_layout.preferred-height + 16px);
-            background: row_ta.has-hover ? CediniaColors.bg_elevated : CediniaColors.bg_surface;
+            background: row_ta.pressed
+                ? CediniaColors.bg_elevated
+                : row_ta.has-hover
+                    ? CediniaColors.bg_elevated.with-alpha(0.6)
+                    : transparent;
             animate background { duration: 100ms; }
 
             row_ta := TouchArea {
@@ -30,8 +33,8 @@ export component DropdownRow {
             hdr_layout := HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                padding-top: 8px;
-                padding-bottom: 8px;
+                padding-top: 10px;
+                padding-bottom: 10px;
                 spacing: 12px;
                 alignment: LayoutAlignment.center;
 
@@ -44,6 +47,7 @@ export component DropdownRow {
                         text: root.label;
                         color: CediniaColors.text_primary;
                         font-size: Fonts.subtitle;
+                        font-weight: Fonts.regular;
                         wrap: TextWrap.word-wrap;
                     }
                     if root.description != "" : Text {
@@ -54,32 +58,51 @@ export component DropdownRow {
                     }
                 }
 
-                Text {
-                    text: (root.selected >= 0 && root.selected < root.options.length ? root.options[root.selected] : "")
-                        + (root.expanded ? " ▲" : " ▼");
-                    color: CediniaColors.accent_light;
-                    font-size: Fonts.body_lg;
-                    font-weight: Fonts.bold;
-                    vertical-alignment: TextVerticalAlignment.center;
-                    horizontal-alignment: root.label == "" ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
-                    overflow: TextOverflow.elide;
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: LayoutAlignment.center;
                     horizontal-stretch: root.label == "" ? 1.0 : 0.0;
+
+                    Text {
+                        text: root.selected >= 0 && root.selected < root.options.length ? root.options[root.selected] : "";
+                        color: root.label == "" ? CediniaColors.text_primary : CediniaColors.text_secondary;
+                        font-size: root.label == "" ? Fonts.subtitle : Fonts.body_lg;
+                        font-weight: root.label == "" ? Fonts.semibold : Fonts.regular;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        horizontal-alignment: root.label == "" ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+                        overflow: TextOverflow.elide;
+                        horizontal-stretch: root.label == "" ? 1.0 : 0.0;
+                    }
+
+                    Text {
+                        text: root.expanded ? "▲" : "▼";
+                        color: CediniaColors.text_disabled;
+                        font-size: Fonts.micro;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
                 }
             }
         }
 
         if root.expanded : VerticalLayout {
-            spacing: 0px;
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 10px;
+            spacing: 2px;
 
             for opt[i] in root.options : Rectangle {
-                height: 48px;
-                // Per-item drag tracking: prevents toggling selection on scroll release.
+                height: 44px;
+                border-radius: 12px;
                 property <bool>   _opt_moved:   false;
                 property <length> _opt_start_y: 0px;
 
-                background: item_ta.has-hover
+                background: item_ta.pressed
                     ? CediniaColors.accent_muted
-                    : (i == root.selected ? CediniaColors.accent_muted.with-alpha(0.5) : transparent);
+                    : i == root.selected
+                        ? CediniaColors.accent_muted
+                        : item_ta.has-hover
+                            ? CediniaColors.bg_elevated
+                            : transparent;
                 animate background { duration: 80ms; }
 
                 item_ta := TouchArea {
@@ -106,17 +129,25 @@ export component DropdownRow {
                 }
 
                 HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 16px;
+                    padding-left: 14px;
+                    padding-right: 12px;
                     spacing: 8px;
 
                     Text {
                         text: opt;
                         color: i == root.selected ? CediniaColors.accent_light : CediniaColors.text_primary;
-                        font-size: Fonts.label_lg;
-                        font-weight: i == root.selected ? Fonts.bold : Fonts.regular;
+                        font-size: Fonts.body_lg;
+                        font-weight: i == root.selected ? Fonts.semibold : Fonts.regular;
                         vertical-alignment: TextVerticalAlignment.center;
                         horizontal-stretch: 1;
+                    }
+
+                    if i == root.selected : Image {
+                        source: Icons.check;
+                        colorize: CediniaColors.accent_light;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
                     }
                 }
             }

@@ -9,45 +9,49 @@ export component DeselectionMenuSheet inherits ScrimDialog {
     in-out property <bool> is_grouped: true;
     callback closed;
 
-    card_max_width: 300px;
-    card_radius: 14px;
-    card_padding: 12px;
-    card_spacing: 6px;
+    card_max_width: 336px;
+    card_radius: 24px;
+    card_padding: 20px;
+    card_spacing: 8px;
     shadow_color: CediniaColors.shadow_lg;
     dismissed => { root.closed(); }
 
     Text {
         text: Translations.deselection_popup_title_text;
-        color: CediniaColors.text_secondary;
-        font-size: Fonts.body;
+        color: CediniaColors.text_primary;
+        font-size: Fonts.title;
         font-weight: Fonts.bold;
-        letter-spacing: 0.5px;
         horizontal-alignment: TextHorizontalAlignment.center;
     }
 
+    Rectangle { height: 2px; }
+
     TouchButton {
         label: Translations.deselect_all_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.text_primary;
+        min_h: 46px;
+        radius: 14px;
+        bg: CediniaColors.accent_muted;
+        fg: CediniaColors.accent_light;
         horizontal-stretch: 1.0;
         clicked => { AppState.deselect_all(); root.closed(); }
     }
 
     if root.is_grouped : TouchButton {
         label: Translations.deselect_except_one_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
+        min_h: 46px;
+        radius: 14px;
+        bg: CediniaColors.bg_elevated;
+        fg: CediniaColors.text_primary;
         horizontal-stretch: 1.0;
         clicked => { AppState.deselect_all_except_one(); root.closed(); }
     }
 
     TouchButton {
         label: Translations.close_text;
-        min_h: 40px;
-        bg: CediniaColors.bg_elevated;
-        fg: CediniaColors.text_disabled;
+        min_h: 44px;
+        radius: 14px;
+        bg: CediniaColors.bg_elevated.with-alpha(0.6);
+        fg: CediniaColors.text_secondary;
         horizontal-stretch: 1.0;
         clicked => { root.closed(); }
     }

@@ -253,6 +253,7 @@ same_music_fingerprint_warning = 计算和比较音频指纹耗费大量资源�
 # Group headers in scan results
 duplicates_group_header = { $count } 个文件 × 每个 { $per_file } = 共 { $total }
 similar_images_group_header = { $count } 张相似图片
+similar_images_anchor_tag = 基准
 same_music_group_header = { $count } 首相似歌曲
 similar_videos_group_header = { $count } 个相似视频
 # Rename confirmation
@@ -315,6 +316,7 @@ compare_label = 比较
 compare_loading = 正在加载图像...
 compare_cancelling = 正在取消...
 compare_computing = 正在计算差异...
+compare_diff_failed = 无法计算差异
 compare_mode_normal = 并排
 compare_mode_split = 拆分
 compare_mode_overlay = 叠加层

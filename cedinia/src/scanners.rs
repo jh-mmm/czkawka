@@ -242,10 +242,68 @@ pub(crate) fn scan_empty_folders<H: ScanResultHandler>(
     items
 }
 
+struct SimilarScanHashCache {
+    hashes_by_path: std::collections::HashMap<PathBuf, Vec<Vec<u8>>>,
+    total_bits: u32,
+}
+
+static LAST_SIMILAR_HASHES: std::sync::Mutex<Option<SimilarScanHashCache>> = std::sync::Mutex::new(None);
+
+pub(crate) fn store_similar_scan_hashes(
+    hashes_by_path: std::collections::HashMap<PathBuf, Vec<Vec<u8>>>,
+    total_bits: u32,
+) {
+    if let Ok(mut guard) = LAST_SIMILAR_HASHES.lock() {
+        *guard = Some(SimilarScanHashCache {
+            hashes_by_path,
+            total_bits,
+        });
+    }
+}
+
+pub(crate) fn clear_similar_scan_hashes() {
+    if let Ok(mut guard) = LAST_SIMILAR_HASHES.lock() {
+        *guard = None;
+    }
+}
+
+/// Computes `(difference, total_bits)` between two paths using retained hashes from the latest
+/// `SimilarImages` scan, if available.
+pub(crate) fn cached_hash_distance(anchor_path: &str, other_path: &str) -> Option<(u32, u32)> {
+    let guard = LAST_SIMILAR_HASHES.lock().ok()?;
+    let cache = guard.as_ref()?;
+    if anchor_path == other_path {
+        return Some((0, cache.total_bits));
+    }
+    let a = cache.hashes_by_path.get(std::path::Path::new(anchor_path))?;
+    let b = cache.hashes_by_path.get(std::path::Path::new(other_path))?;
+    let dist = czkawka_core::tools::similar_images::min_symmetric_hash_distance(a, b);
+    Some((dist, cache.total_bits))
+}
+
+/// Formats the dimensions + similarity badge string for a similar image row/card.
+pub(crate) fn format_similar_dims_display(
+    width: u32,
+    height: u32,
+    diff: u32,
+    total_bits: u32,
+    is_anchor: bool,
+) -> String {
+    let sim_pct = perceptual_similarity_pct(diff, total_bits);
+    if is_anchor {
+        format!(
+            "{width}x{height} · {sim_pct}% (Δ{diff} · {})",
+            crate::flc!("similar_images_anchor_tag")
+        )
+    } else {
+        format!("{width}x{height} · {sim_pct}% (Δ{diff})")
+    }
+}
+
 /// Maps Hamming distance in a balanced perceptual-hash space to an intuitive 0..=100%
 /// similarity score where distance 0 is 100% and distance `total_bits / 2` (expected
 /// distance between two unrelated random images) maps to 0%.
-fn perceptual_similarity_pct(diff: u32, total_bits: u32) -> u32 {
+pub(crate) fn perceptual_similarity_pct(diff: u32, total_bits: u32) -> u32 {
     let half_bits = (total_bits / 2).max(1);
     (half_bits.saturating_sub(diff) * 100 + half_bits / 2) / half_bits
 }
@@ -310,9 +368,23 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
 
     groups = crate::ignored_similar_images::filter_and_update_ignored_groups(groups, &hash_config, &dirs);
 
+    let retained_hashes = tool.take_group_hashes();
+    let total_bits = (u32::from(hash_size) * u32::from(hash_size)).max(1);
+
     // Sort items inside each group so the largest / highest-resolution image is shown first,
     // then recompute each item's displayed distance relative to the group anchor (reference
-    // image if present, otherwise the largest-file image at index 0).
+    // image if present, otherwise the largest-file image at index 0) without cloning full
+    // `ImagesEntry` vectors.
+    let min_hash_dist = |a: &ImagesEntry, b: &ImagesEntry| -> u32 {
+        if a.path == b.path {
+            return 0;
+        }
+        match (retained_hashes.get(&a.path), retained_hashes.get(&b.path)) {
+            (Some(ah), Some(bh)) => czkawka_core::tools::similar_images::min_symmetric_hash_distance(ah, bh),
+            _ => b.difference,
+        }
+    };
+
     for (ref_img, dup_imgs) in &mut groups {
         dup_imgs.sort_by(|a, b| {
             let res_a = u64::from(a.width) * u64::from(a.height);
@@ -325,26 +397,41 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
         });
         if let Some(anchor) = ref_img.as_mut() {
             anchor.difference = 0;
-            tool.recompute_difference_from_anchor(anchor, dup_imgs);
+            for other in dup_imgs.iter_mut() {
+                other.difference = min_hash_dist(anchor, other);
+                if other.difference > max_diff {
+                    log::debug!(
+                        "similar_images reference group member \"{}\" exceeds max_diff ({} > {max_diff}) relative to \"{}\"",
+                        other.path.display(),
+                        other.difference,
+                        anchor.path.display()
+                    );
+                }
+            }
         } else if !dup_imgs.is_empty() {
             // Prefer the largest-file image as anchor when all peers remain within
             // `max_diff`. Otherwise fall back to the core cluster anchor (or the member
             // minimizing max distance) so triangle-inequality drift never displays Δ > max_diff.
-            let mut probe = dup_imgs.clone();
-            let max_dist_for = |idx: usize, buf: &mut [ImagesEntry]| -> Option<u32> {
-                let anchor = buf.get(idx)?.clone();
-                tool.recompute_difference_from_anchor(&anchor, buf);
-                buf.iter().map(|e| e.difference).max()
+            let max_dist_for = |idx: usize, items: &[ImagesEntry]| -> u32 {
+                let Some(anchor) = items.get(idx) else {
+                    return u32::MAX;
+                };
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != idx)
+                    .map(|(_, peer)| min_hash_dist(anchor, peer))
+                    .max()
+                    .unwrap_or(0)
             };
             let mut chosen_idx = 0usize;
-            let first_max = max_dist_for(0, &mut probe).unwrap_or(0);
+            let first_max = max_dist_for(0, dup_imgs);
             if first_max > max_diff {
                 let mut lowest_max = first_max;
                 let mut candidates: Vec<usize> = (1..dup_imgs.len()).collect();
                 candidates.sort_by_key(|&i| dup_imgs.get(i).is_none_or(|e| e.difference != 0));
                 for ci in candidates {
-                    probe.clone_from(dup_imgs);
-                    let m = max_dist_for(ci, &mut probe).unwrap_or(u32::MAX);
+                    let m = max_dist_for(ci, dup_imgs);
                     if m < lowest_max {
                         lowest_max = m;
                         chosen_idx = ci;
@@ -360,17 +447,20 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
             }
             if let Some((anchor, rest)) = dup_imgs.split_first_mut() {
                 anchor.difference = 0;
-                tool.recompute_difference_from_anchor(anchor, rest);
+                for other in rest.iter_mut() {
+                    other.difference = min_hash_dist(anchor, other);
+                }
             }
         }
     }
+
+    store_similar_scan_hashes(retained_hashes, total_bits);
 
     groups.sort_by_key(|(ref_img, imgs)| {
         let total: u64 = imgs.iter().map(|i| i.size).sum::<u64>() + ref_img.as_ref().map_or(0, |i| i.size);
         Reverse(total)
     });
 
-    let total_bits = (u32::from(hash_size) * u32::from(hash_size)).max(1);
     let mut items: Vec<FileItem> = Vec::new();
     for (ref_img, dup_imgs) in groups {
         let group_len = dup_imgs.len() + usize::from(ref_img.is_some());
@@ -382,9 +472,8 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
             count = group_len
         )));
 
-        let make_img_item = |img: &ImagesEntry, is_reference: bool| {
-            let sim_pct = perceptual_similarity_pct(img.difference, total_bits);
-            let dims = format!("{}x{} · {}% (Δ{})", img.width, img.height, sim_pct, img.difference);
+        let make_img_item = |img: &ImagesEntry, is_reference: bool, is_anchor: bool| {
+            let dims = format_similar_dims_display(img.width, img.height, img.difference, total_bits, is_anchor);
             let (mod_hi, mod_lo) = size_to_hi_lo(img.modified_date);
             let (size_hi, size_lo) = size_to_hi_lo(img.size);
             let (hash_hi, hash_lo) = size_to_hi_lo(img.hash_signature);
@@ -414,11 +503,13 @@ pub(crate) fn scan_similar_images<H: ScanResultHandler>(
             }
         };
 
+        let has_ref = ref_img.is_some();
         if let Some(ref_i) = ref_img.as_ref() {
-            items.push(make_img_item(ref_i, true));
+            items.push(make_img_item(ref_i, true, true));
         }
-        for img in &dup_imgs {
-            items.push(make_img_item(img, false));
+        for (idx, img) in dup_imgs.iter().enumerate() {
+            let is_anchor = !has_ref && idx == 0;
+            items.push(make_img_item(img, false, is_anchor));
         }
     }
     items

@@ -252,25 +252,24 @@ export component MainWindow inherits Window {
         TouchArea {}
 
         Rectangle {
-            width: min(parent.width - 48px, 300px);
-            height: stopping_content.preferred-height + 48px;
+            width: min(parent.width - 36px, 320px);
+            height: stopping_content.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            border-radius: 16px;
-            background: CediniaColors.bg_elevated;
-            border-width: 1px;
-            border-color: CediniaColors.divider;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: CediniaColors.shadow_md;
+            border-radius: 24px;
+            background: CediniaColors.bg_dialog;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: CediniaColors.shadow_lg;
 
             stopping_content := VerticalLayout {
                 padding: 24px;
-                spacing: 12px;
+                spacing: 10px;
                 alignment: LayoutAlignment.center;
 
                 Text {
                     text: Translations.stopping_overlay_title_text;
-                    font-size: Fonts.title_lg;
+                    font-size: Fonts.title;
                     font-weight: Fonts.bold;
                     color: CediniaColors.warning;
                     horizontal-alignment: TextHorizontalAlignment.center;
@@ -293,16 +292,15 @@ export component MainWindow inherits Window {
         TouchArea { clicked => { AppState.show_permission_popup = false; } }
 
         Rectangle {
-            width: min(parent.width - 48px, 340px);
-            height: perm_popup.preferred-height + 32px;
+            width: min(parent.width - 36px, 352px);
+            height: perm_popup.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            border-radius: 16px;
-            background: CediniaColors.bg_elevated;
-            border-width: 1px;
-            border-color: CediniaColors.divider;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: CediniaColors.shadow_md;
+            border-radius: 24px;
+            background: CediniaColors.bg_dialog;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: CediniaColors.shadow_lg;
 
             perm_popup := VerticalLayout {
                 padding: 24px;
@@ -310,8 +308,8 @@ export component MainWindow inherits Window {
 
                 Text {
                     text: Translations.permission_title_text;
-                    color: CediniaColors.warning;
-                    font-size: Fonts.title_lg;
+                    color: CediniaColors.text_primary;
+                    font-size: Fonts.title;
                     font-weight: Fonts.bold;
                     horizontal-alignment: TextHorizontalAlignment.center;
                 }
@@ -325,12 +323,13 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 10px;
                     TouchButton {
                         label: Translations.cancel_text;
-                        bg: CediniaColors.bg_surface;
-                        fg: CediniaColors.text_secondary;
+                        bg: CediniaColors.bg_elevated;
+                        fg: CediniaColors.text_primary;
                         min_h: 48px;
+                        radius: 14px;
                         horizontal-stretch: 1.0;
                         clicked => { AppState.show_permission_popup = false; }
                     }
@@ -339,6 +338,7 @@ export component MainWindow inherits Window {
                         bg: CediniaColors.accent;
                         fg: CediniaColors.fg_on_accent;
                         min_h: 48px;
+                        radius: 14px;
                         horizontal-stretch: 1.0;
                         clicked => {
                             AppState.request_storage_permission();

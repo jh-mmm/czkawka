@@ -16,63 +16,71 @@ export component ContextMenuSheet inherits Rectangle {
 
     TouchArea { clicked => { root.visible_ = false; } }
 
+    // MIUIX Action Dialog Sheet
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - vl.preferred-height - 24px) / 2;
-        width: min(parent.width - 48px, 300px);
-        height: vl.preferred-height + 24px;
-        border-radius: 14px;
-        background: CediniaColors.bg_elevated;
-        drop-shadow-blur: 24px;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 36px, 336px);
+        height: vl.preferred-height;
+        border-radius: 24px;
+        background: CediniaColors.bg_dialog;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 8px;
         drop-shadow-color: CediniaColors.shadow_lg;
         clip: true;
 
         vl := VerticalLayout {
-            padding: 12px;
-            spacing: 6px;
+            padding: 20px;
+            spacing: 10px;
 
-            // Item name - lets the user see exactly what will be opened.
-            Text {
-                text: root.item_name != "" ? root.item_name : Translations.ctx_menu_title_text;
-                color: CediniaColors.text_primary;
-                font-size: Fonts.body_lg;
-                font-weight: Fonts.bold;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                wrap: word-wrap;
-            }
+            VerticalLayout {
+                spacing: 4px;
+                padding-bottom: 4px;
 
-            // Parent folder path - shown in a smaller, muted colour.
-            if root.folder != "" : Text {
-                text: root.folder;
-                color: CediniaColors.text_disabled;
-                font-size: Fonts.micro;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                wrap: word-wrap;
+                Text {
+                    text: root.item_name != "" ? root.item_name : Translations.ctx_menu_title_text;
+                    color: CediniaColors.text_primary;
+                    font-size: Fonts.title;
+                    font-weight: Fonts.bold;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    wrap: word-wrap;
+                }
+
+                if root.folder != "" : Text {
+                    text: root.folder;
+                    color: CediniaColors.text_disabled;
+                    font-size: Fonts.caption;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    wrap: word-wrap;
+                }
             }
 
             TouchButton {
                 label: Translations.ctx_open_file_text;
-                min_h: 44px;
-                bg: CediniaColors.bg_surface;
-                fg: CediniaColors.text_primary;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.accent_muted;
+                fg: CediniaColors.accent_light;
                 horizontal-stretch: 1.0;
                 clicked => { AppState.open_path(root.file_path); root.visible_ = false; }
             }
 
             TouchButton {
                 label: Translations.ctx_open_folder_text;
-                min_h: 44px;
-                bg: CediniaColors.bg_surface;
-                fg: CediniaColors.accent_light;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.bg_elevated;
+                fg: CediniaColors.text_primary;
                 horizontal-stretch: 1.0;
                 clicked => { AppState.open_parent_folder(root.folder); root.visible_ = false; }
             }
 
             TouchButton {
                 label: Translations.close_text;
-                min_h: 40px;
-                bg: CediniaColors.bg_elevated;
-                fg: CediniaColors.text_disabled;
+                min_h: 46px;
+                radius: 14px;
+                bg: CediniaColors.bg_elevated.with-alpha(0.6);
+                fg: CediniaColors.text_secondary;
                 horizontal-stretch: 1.0;
                 clicked => { root.visible_ = false; }
             }

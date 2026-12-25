@@ -302,6 +302,7 @@ same_music_fingerprint_warning = Calculating and comparing audio fingerprints is
 # Group headers in scan results
 duplicates_group_header = { $count } files  x  { $per_file } / file  =  { $total } total
 similar_images_group_header = { $count } similar images
+similar_images_anchor_tag = Base
 same_music_group_header = { $count } similar tracks
 similar_videos_group_header = { $count } similar videos
 
@@ -370,6 +371,7 @@ compare_label = Compare
 compare_loading = Loading images...
 compare_cancelling = Cancelling...
 compare_computing = Computing diff...
+compare_diff_failed = Failed to compute diff
 compare_mode_normal = Side
 compare_mode_split = Split
 compare_mode_overlay = Overlay

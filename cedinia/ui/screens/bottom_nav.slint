@@ -9,15 +9,14 @@ component NavItem {
     in property <ActiveTool> tool;
     in property <image>      icon;
 
-    height: 64px;
+    height: 66px;
 
     property <bool> is_active: AppState.active_tool == root.tool;
 
     Rectangle {
         width: root.width;
         height: root.height;
-        background: ta.has-hover ? CediniaColors.ripple : transparent;
-        animate background { duration: 100ms; }
+        background: transparent;
 
         ta := TouchArea {
             clicked => {
@@ -31,21 +30,32 @@ component NavItem {
         VerticalLayout {
             alignment: LayoutAlignment.center;
             spacing: 3px;
-            padding-bottom: 6px;
+            padding-top: 4px;
+            padding-bottom: 4px;
 
-            Rectangle {
-                height: 5px;
-                horizontal-stretch: 0.0;
-                background: root.is_active ? CediniaColors.accent : transparent;
-                animate background { duration: 150ms; }
-            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.center;
+                Rectangle {
+                    width: 52px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: root.is_active
+                        ? CediniaColors.accent_muted
+                        : ta.pressed
+                            ? CediniaColors.ripple
+                            : transparent;
+                    animate background { duration: 150ms; }
 
-            Image {
-                source: root.icon;
-                colorize: root.is_active ? CediniaColors.nav_active : CediniaColors.nav_inactive;
-                horizontal-alignment: ImageHorizontalAlignment.center;
-                vertical-alignment: ImageVerticalAlignment.center;
-                animate colorize { duration: 150ms; }
+                    Image {
+                        source: root.icon;
+                        colorize: root.is_active ? CediniaColors.nav_active : CediniaColors.nav_inactive;
+                        width: 22px;
+                        height: 22px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        animate colorize { duration: 150ms; }
+                    }
+                }
             }
 
             Text {
@@ -61,11 +71,8 @@ component NavItem {
     }
 }
 
-
-
 component DynamicToolItem {
-    height: 64px;
-
+    height: 66px;
 
     property <ActiveTool> t: AppState.last_scan_tool;
 
@@ -95,8 +102,7 @@ component DynamicToolItem {
     Rectangle {
         width: root.width;
         height: root.height;
-        background: ta.has-hover ? CediniaColors.ripple : transparent;
-        animate background { duration: 100ms; }
+        background: transparent;
 
         ta := TouchArea {
             clicked => {
@@ -110,21 +116,32 @@ component DynamicToolItem {
         VerticalLayout {
             alignment: LayoutAlignment.center;
             spacing: 3px;
-            padding-bottom: 6px;
+            padding-top: 4px;
+            padding-bottom: 4px;
 
-            Rectangle {
-                height: 5px;
-                horizontal-stretch: 0.0;
-                background: root.is_active ? CediniaColors.accent : transparent;
-                animate background { duration: 250ms; }
-            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.center;
+                Rectangle {
+                    width: 52px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: root.is_active
+                        ? CediniaColors.accent_muted
+                        : ta.pressed
+                            ? CediniaColors.ripple
+                            : transparent;
+                    animate background { duration: 150ms; }
 
-            Image {
-                source: root.t_icon;
-                colorize: root.is_active ? CediniaColors.nav_active : CediniaColors.nav_inactive;
-                horizontal-alignment: ImageHorizontalAlignment.center;
-                vertical-alignment: ImageVerticalAlignment.center;
-                animate colorize { duration: 250ms; }
+                    Image {
+                        source: root.t_icon;
+                        colorize: root.is_active ? CediniaColors.nav_active : CediniaColors.nav_inactive;
+                        width: 22px;
+                        height: 22px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        animate colorize { duration: 150ms; }
+                    }
+                }
             }
 
             Text {
@@ -134,28 +151,34 @@ component DynamicToolItem {
                 font-weight: root.is_active ? Fonts.bold : Fonts.regular;
                 horizontal-alignment: TextHorizontalAlignment.center;
                 overflow: elide;
-                animate color { duration: 250ms; }
+                animate color { duration: 150ms; }
             }
         }
     }
 }
 
-
 export component BottomNavBar {
-    height: 64px;
+    height: 66px;
     horizontal-stretch: 1.0;
 
     Rectangle {
         width: parent.width;
         height: parent.height;
         background: CediniaColors.nav_bg;
-        border-width: 1px;
-        border-color: CediniaColors.divider;
+
+        // Hairline top separator
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 1px;
+            background: CediniaColors.divider;
+        }
 
         HorizontalLayout {
             alignment: LayoutAlignment.stretch;
-            padding-left: 0px;
-            padding-right: 0px;
+            padding-left: 8px;
+            padding-right: 8px;
 
             NavItem {
                 horizontal-stretch: 1.0;

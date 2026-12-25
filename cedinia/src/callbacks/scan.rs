@@ -23,19 +23,20 @@ use crate::{
     DuplicateSettings, FileEntry, GeneralSettings, MainWindow, SameMusicSettings, ScanState, SimilarGroupCard,
     SimilarImagesSettings, SimilarVideosSettings, TemporaryFilesSettings, flc,
     model::count_checked,
-    scan_runner::{CommonFilters, ScanRequest},
+    scan_runner::{CommonFilters, ScanCommand, ScanRequest},
     settings::gui_settings_values::{AudioPresetParams, StringComboBoxItems},
+    thumbnail_loader::ThumbnailManager,
 };
 
 pub(crate) fn wire_scan(
     window: &MainWindow,
     stop_flag: Arc<AtomicBool>,
-    scan_tx: Rc<Sender<ScanRequest>>,
+    scan_tx: Rc<Sender<ScanCommand>>,
     included_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     excluded_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     referenced_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     scan_gen: Arc<AtomicU32>,
-    thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
+    thumb_manager: Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>>,
 ) {
     {
         let weak = window.as_weak();
@@ -45,12 +46,14 @@ pub(crate) fn wire_scan(
         let stop = stop_flag.clone();
         let tx = scan_tx.clone();
         let scan_gen2 = scan_gen;
-        let thumb_cancel_scan = Arc::clone(&thumb_cancel);
+        let thumb_mgr_scan = Arc::clone(&thumb_manager);
         window.global::<AppState>().on_scan_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_scan_requested");
-            scan_gen2.fetch_add(1, Ordering::SeqCst);
-            if let Ok(guard) = thumb_cancel_scan.lock() {
-                guard.store(true, Ordering::Relaxed);
+            let new_scan_id = scan_gen2.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+            if let Ok(mut guard) = thumb_mgr_scan.lock()
+                && let Some(mgr) = guard.take()
+            {
+                mgr.cancel();
             }
             win.global::<AppState>().set_scan_state(ScanState::Scanning);
             win.global::<AppState>()
@@ -62,7 +65,10 @@ pub(crate) fn wire_scan(
             let tool = win.global::<AppState>().get_active_tool();
             clear_tool_results(&win, tool);
             let req = build_scan_request(&win, tool, dirs, excluded, refs);
-            let _ = tx.send(req);
+            let _ = tx.send(ScanCommand {
+                scan_id: new_scan_id,
+                request: req,
+            });
         });
     }
     {
@@ -72,10 +78,15 @@ pub(crate) fn wire_scan(
         window.global::<AppState>().on_stop_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_stop_requested");
             stop.store(true, Ordering::Relaxed);
-            if let Ok(guard) = thumb_cancel.lock() {
-                guard.store(true, Ordering::Relaxed);
+            if let Ok(mut guard) = thumb_manager.lock()
+                && let Some(mgr) = guard.take()
+            {
+                mgr.cancel();
             }
-            let _ = tx.send(ScanRequest::Stop);
+            let _ = tx.send(ScanCommand {
+                scan_id: 0,
+                request: ScanRequest::Stop,
+            });
             win.global::<AppState>().set_scan_state(ScanState::Stopping);
         });
     }
@@ -114,6 +125,7 @@ fn clear_tool_results(win: &MainWindow, tool: ActiveTool) {
         ActiveTool::SimilarImages => {
             win.set_similar_images_model(empty_entries());
             win.set_similar_images_groups(ModelRc::new(VecModel::<SimilarGroupCard>::from(Vec::new())));
+            crate::scanners::clear_similar_scan_hashes();
             crate::ignored_similar_images::clear_undo_buffer();
             win.global::<AppState>().set_ignore_undo_visible(false);
         }
