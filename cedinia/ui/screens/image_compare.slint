@@ -907,6 +907,8 @@ export component ImageCompareOverlay inherits Rectangle {
             ScrollView {
                 y: 1px;
                 height: parent.height - 1px;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
                 content-width: AppState.compare_images.length * 98px + 16px;
 
                 HorizontalLayout {

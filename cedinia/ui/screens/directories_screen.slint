@@ -53,6 +53,7 @@ component DirRow {
     in property <bool>    is_included;
     in property <bool>    is_referenced;
     in property <bool>    exists: true;
+    in property <bool>    show_divider: true;
     callback remove();
     callback toggle_referenced();
     callback open_folder();
@@ -168,7 +169,7 @@ component DirRow {
                 }
             }
         }
-        Divider {
+        if root.show_divider : Divider {
             y: parent.height - 1px;
             width: parent.width;
             inset_left: 16px;
@@ -219,6 +220,8 @@ export component DirectoriesScreen {
 
         ScrollView {
             vertical-stretch: 1.0;
+            vertical-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
             content-height: dir_layout.preferred-height;
 
             dir_layout := VerticalLayout {
@@ -241,11 +244,12 @@ export component DirectoriesScreen {
                         }
                     }
 
-                    for entry in included_directories : DirRow {
+                    for entry[idx] in included_directories : DirRow {
                         path: entry.path;
                         is_included: true;
                         is_referenced: entry.is_referenced;
                         exists: entry.exists;
+                        show_divider: idx < included_directories.length - 1;
                         toggle_referenced => { AppState.toggle_referenced_dir(entry.path); }
                         open_folder => { AppState.open_parent_folder(entry.path); }
                         remove => {
@@ -265,11 +269,12 @@ export component DirectoriesScreen {
                         }
                     }
 
-                    for entry in excluded_directories : DirRow {
+                    for entry[idx] in excluded_directories : DirRow {
                         path: entry.path;
                         is_included: false;
                         is_referenced: false;
                         exists: entry.exists;
+                        show_divider: idx < excluded_directories.length - 1;
                         open_folder => { AppState.open_parent_folder(entry.path); }
                         remove => {
                             AppState.remove_exclude_dir(entry.path);
@@ -399,14 +404,18 @@ export component DirectoriesScreen {
                                 spacing: 8px;
                                 alignment: LayoutAlignment.start;
 
-                                Rectangle {
-                                    width: 4px;
-                                    height: 36px;
-                                    border-radius: 2px;
-                                    vertical-stretch: 0.0;
-                                    background: vol.is_included ? CediniaColors.success
-                                              : vol.is_excluded ? CediniaColors.danger
-                                              : CediniaColors.text_disabled;
+                                VerticalLayout {
+                                    alignment: LayoutAlignment.center;
+                                    horizontal-stretch: 0.0;
+                                    Rectangle {
+                                        width: 4px;
+                                        height: 36px;
+                                        border-radius: 2px;
+                                        vertical-stretch: 0.0;
+                                        background: vol.is_included ? CediniaColors.success
+                                                  : vol.is_excluded ? CediniaColors.danger
+                                                  : CediniaColors.text_disabled;
+                                    }
                                 }
 
                                 VerticalLayout {
@@ -729,8 +738,9 @@ export component DirectoriesScreen {
                     }
                 }
 
-                if path_enter_error : Text {
-                    text: "E " + Translations.path_edit_no_newlines_text;
+                if path_enter_error : IconLabel {
+                    icon: Icons.warning;
+                    text: Translations.path_edit_no_newlines_text;
                     color: CediniaColors.danger;
                     font-size: Fonts.body;
                 }

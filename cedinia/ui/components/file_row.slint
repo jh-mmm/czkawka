@@ -15,6 +15,7 @@ export component FileRow {
     in property <bool>    is_even: false;
     in property <bool>    extra_as_line2: false;
     in property <bool>    has_group_actions: false;
+    in property <length>  bottom_spacer: 0px;
     callback toggle_checked();
     callback long_pressed();
     callback open_item();
@@ -43,9 +44,13 @@ export component FileRow {
         }
     }
 
-    height: root.is_header ? (root.has_group_actions ? 46px : 38px) : 82px;
+    property <length> row_height: root.is_header ? (root.has_group_actions ? 46px : 38px) : 84px;
+    height: root.row_height + root.bottom_spacer;
 
     Rectangle {
+        y: 0px;
+        width: parent.width;
+        height: root.row_height;
         background: root.is_header ? CediniaColors.row_header : transparent;
 
         // Inner card row surface with subtle horizontal inset for MIUIX card feel
@@ -146,47 +151,55 @@ export component FileRow {
                 spacing: 6px;
                 alignment: LayoutAlignment.center;
 
-                Rectangle {
-                    height: 28px;
-                    width: hdr_ign_lbl.preferred-width + 20px;
-                    border-radius: 14px;
-                    background: hdr_ign_ta.pressed
-                        ? CediniaColors.divider
-                        : hdr_ign_ta.has-hover
-                            ? CediniaColors.bg_elevated
-                            : CediniaColors.bg_surface;
-                    animate background { duration: 100ms; }
-                    hdr_ign_ta := TouchArea {
-                        clicked => { root.ignore_group(); }
-                    }
-                    hdr_ign_lbl := Text {
-                        text: Translations.ignore_label_text;
-                        color: CediniaColors.text_secondary;
-                        font-size: Fonts.caption;
-                        font-weight: Fonts.semibold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment: TextVerticalAlignment.center;
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    Rectangle {
+                        height: 28px;
+                        width: hdr_ign_lbl.preferred-width + 20px;
+                        border-radius: 14px;
+                        background: hdr_ign_ta.pressed
+                            ? CediniaColors.divider
+                            : hdr_ign_ta.has-hover
+                                ? CediniaColors.bg_elevated
+                                : CediniaColors.bg_surface;
+                        animate background { duration: 100ms; }
+                        hdr_ign_ta := TouchArea {
+                            clicked => { root.ignore_group(); }
+                        }
+                        hdr_ign_lbl := Text {
+                            text: Translations.ignore_label_text;
+                            color: CediniaColors.text_secondary;
+                            font-size: Fonts.caption;
+                            font-weight: Fonts.semibold;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
                     }
                 }
 
-                Rectangle {
-                    height: 28px;
-                    width: hdr_cmp_lbl.preferred-width + 20px;
-                    border-radius: 14px;
-                    background: hdr_cmp_ta.pressed
-                        ? CediniaColors.accent.darker(0.1)
-                        : CediniaColors.accent_muted;
-                    animate background { duration: 100ms; }
-                    hdr_cmp_ta := TouchArea {
-                        clicked => { root.compare_group(); }
-                    }
-                    hdr_cmp_lbl := Text {
-                        text: Translations.compare_label_text;
-                        color: hdr_cmp_ta.pressed ? CediniaColors.fg_on_accent : CediniaColors.accent_light;
-                        font-size: Fonts.caption;
-                        font-weight: Fonts.bold;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment: TextVerticalAlignment.center;
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    Rectangle {
+                        height: 28px;
+                        width: hdr_cmp_lbl.preferred-width + 20px;
+                        border-radius: 14px;
+                        background: hdr_cmp_ta.pressed
+                            ? CediniaColors.accent.darker(0.1)
+                            : CediniaColors.accent_muted;
+                        animate background { duration: 100ms; }
+                        hdr_cmp_ta := TouchArea {
+                            clicked => { root.compare_group(); }
+                        }
+                        hdr_cmp_lbl := Text {
+                            text: Translations.compare_label_text;
+                            color: hdr_cmp_ta.pressed ? CediniaColors.fg_on_accent : CediniaColors.accent_light;
+                            font-size: Fonts.caption;
+                            font-weight: Fonts.bold;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
                     }
                 }
             }
@@ -250,11 +263,17 @@ export component FileRow {
                     wrap: no-wrap;
                 }
 
-                if !root.extra_as_line2 : Text {
-                    text: root.path;
-                    color: CediniaColors.text_secondary;
-                    font-size: Fonts.caption;
-                    wrap: word-wrap;
+                if !root.extra_as_line2 : Rectangle {
+                    clip: true;
+                    height: min(row_path_lbl.preferred-height, 34px);
+                    row_path_lbl := Text {
+                        width: parent.width;
+                        text: root.path;
+                        color: CediniaColors.text_secondary;
+                        font-size: Fonts.caption;
+                        wrap: word-wrap;
+                        vertical-alignment: TextVerticalAlignment.top;
+                    }
                 }
 
                 if root.extra_as_line2 && root.path != "" : Text {

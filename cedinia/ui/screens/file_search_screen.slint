@@ -87,6 +87,7 @@ component CategoryPill {
 component FileSearchRowItem {
     in property <FileSearchRow> entry;
     in property <bool> is_even;
+    in property <length> bottom_spacer: 0px;
     callback tapped();
     callback long_pressed();
 
@@ -105,9 +106,12 @@ component FileSearchRowItem {
     ];
     property <bool> long_press_fired: false;
 
-    height: 62px;
+    height: 62px + root.bottom_spacer;
 
     Rectangle {
+        y: 0px;
+        width: parent.width;
+        height: 62px;
         background: transparent;
 
         Rectangle {
@@ -292,7 +296,8 @@ component OptionsRow {
             pills := HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
-                padding-top: 4px;
+                padding-top: 5px;
+                padding-bottom: 5px;
                 spacing: 6px;
 
                 Pill {
@@ -357,7 +362,8 @@ component ChipRow {
             chips := HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
-                padding-top: 4px;
+                padding-top: 5px;
+                padding-bottom: 5px;
                 spacing: 6px;
 
                 for chip[index] in FileSearchState.chips : CategoryPill {
@@ -406,32 +412,44 @@ component SelectionBar {
                     overflow: elide;
                 }
 
-                if FileSearchState.has_selected : TouchButton {
-                    label: Translations.deselect_all_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.bg_elevated;
-                    fg: CediniaColors.text_secondary;
-                    clicked => { FileSearchState.clear_selection(); }
+                if FileSearchState.has_selected : VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.deselect_all_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.bg_elevated;
+                        fg: CediniaColors.text_secondary;
+                        clicked => { FileSearchState.clear_selection(); }
+                    }
                 }
 
-                if !FileSearchState.has_selected : TouchButton {
-                    label: Translations.select_all_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.bg_elevated;
-                    fg: CediniaColors.text_primary;
-                    clicked => { FileSearchState.select_all_visible(); }
+                if !FileSearchState.has_selected : VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.select_all_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.bg_elevated;
+                        fg: CediniaColors.text_primary;
+                        clicked => { FileSearchState.select_all_visible(); }
+                    }
                 }
 
-                if FileSearchState.has_selected : TouchButton {
-                    label: Translations.delete_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.danger;
-                    fg: CediniaColors.fg_on_danger;
-                    enabled: !FileSearchState.busy;
-                    clicked => { FileSearchState.request_delete(); }
+                if FileSearchState.has_selected : VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.delete_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.danger;
+                        fg: CediniaColors.fg_on_danger;
+                        enabled: !FileSearchState.busy;
+                        clicked => { FileSearchState.request_delete(); }
+                    }
                 }
             }
         }
@@ -449,10 +467,13 @@ export component FileSearchScreen {
 
         if FileSearchState.has_results : ListView {
             vertical-stretch: 1.0;
+            vertical-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
             for entry[idx] in FileSearchState.rows : FileSearchRowItem {
                 entry: entry;
                 is_even: mod(idx, 2) == 0;
+                bottom_spacer: idx == FileSearchState.rows.length - 1 ? 84px : 0px;
                 tapped => { FileSearchState.row_tapped(idx); }
                 long_pressed => { FileSearchState.row_long_pressed(idx); }
             }

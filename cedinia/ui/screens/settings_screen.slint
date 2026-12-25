@@ -774,9 +774,9 @@ export component SettingsScreen {
                     SettingsCard {
                         // Storage permission row
                         Rectangle {
-                            height: 70px;
+                            height: max(70px, perm_row_hl.preferred-height);
                             background: transparent;
-                            HorizontalLayout {
+                            perm_row_hl := HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 padding-top: 10px;
@@ -801,6 +801,7 @@ export component SettingsScreen {
                                             ? CediniaColors.success
                                             : CediniaColors.danger;
                                         font-size: Fonts.caption;
+                                        wrap: word-wrap;
                                     }
                                 }
 

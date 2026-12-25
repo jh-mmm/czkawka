@@ -7,6 +7,7 @@ import { Translations } from "../globals/translations.slint";
 import { FileRow } from "../components/file_row.slint";
 import { StatusChip } from "../components/status_chip.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
+import { CircleIconButton } from "../components/buttons/circle_icon_button.slint";
 import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
@@ -66,31 +67,43 @@ export component ResultsList {
                     padding-bottom: 6px;
                     spacing: 6px;
 
-                    if root.can_delete && AppState.selected_count > 0 : TouchButton {
-                        icon: Icons.trash;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.danger;
-                        fg: CediniaColors.fg_on_danger;
-                        clicked => { AppState.delete_selected(); }
+                    if root.can_delete && AppState.selected_count > 0 : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            icon: Icons.trash;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.danger;
+                            fg: CediniaColors.fg_on_danger;
+                            clicked => { AppState.delete_selected(); }
+                        }
                     }
 
-                    if root.can_clean_exif && AppState.selected_count > 0 : TouchButton {
-                        icon: Icons.tag;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.accent_muted;
-                        fg: CediniaColors.accent_light;
-                        clicked => { AppState.clean_exif_selected(); }
+                    if root.can_clean_exif && AppState.selected_count > 0 : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            icon: Icons.tag;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.accent_muted;
+                            fg: CediniaColors.accent_light;
+                            clicked => { AppState.clean_exif_selected(); }
+                        }
                     }
 
-                    if root.can_rename && AppState.selected_count > 0 : TouchButton {
-                        icon: Icons.tag;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.accent_muted;
-                        fg: CediniaColors.accent_light;
-                        clicked => { AppState.rename_selected(); }
+                    if root.can_rename && AppState.selected_count > 0 : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            icon: Icons.tag;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.accent_muted;
+                            fg: CediniaColors.accent_light;
+                            clicked => { AppState.rename_selected(); }
+                        }
                     }
 
                     if AppState.selected_count > 0 : VerticalLayout {
@@ -105,31 +118,43 @@ export component ResultsList {
 
                     Rectangle { horizontal-stretch: 1.0; }
 
-                    TouchButton {
-                        label: Translations.select_label_text;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.bg_elevated;
-                        fg: CediniaColors.text_primary;
-                        clicked => { root.menu_state = SelectionSheet.Selection; }
+                    VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            label: Translations.select_label_text;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.bg_elevated;
+                            fg: CediniaColors.text_primary;
+                            clicked => { root.menu_state = SelectionSheet.Selection; }
+                        }
                     }
 
-                    TouchButton {
-                        label: Translations.deselect_label_text;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.bg_elevated;
-                        fg: CediniaColors.text_secondary;
-                        clicked => { root.menu_state = SelectionSheet.Deselection; }
+                    VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            label: Translations.deselect_label_text;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.bg_elevated;
+                            fg: CediniaColors.text_secondary;
+                            clicked => { root.menu_state = SelectionSheet.Deselection; }
+                        }
                     }
 
-                    if root.has_gallery_mode : TouchButton {
-                        label: AppState.similar_images_gallery_mode ? Translations.list_label_text : Translations.gallery_label_text;
-                        min_h: 34px;
-                        radius: 17px;
-                        bg: CediniaColors.accent_muted;
-                        fg: CediniaColors.accent_light;
-                        clicked => { AppState.similar_images_gallery_mode = !AppState.similar_images_gallery_mode; }
+                    if root.has_gallery_mode : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        horizontal-stretch: 0.0;
+                        TouchButton {
+                            label: AppState.similar_images_gallery_mode ? Translations.list_label_text : Translations.gallery_label_text;
+                            min_h: 34px;
+                            radius: 17px;
+                            bg: CediniaColors.accent_muted;
+                            fg: CediniaColors.accent_light;
+                            clicked => { AppState.similar_images_gallery_mode = !AppState.similar_images_gallery_mode; }
+                        }
                     }
                 }
             }
@@ -138,8 +163,11 @@ export component ResultsList {
 
         if entries.length > 0 : ListView {
             vertical-stretch: 1.0;
+            vertical-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
             for entry[idx] in entries : FileRow {
+                bottom_spacer:  idx == entries.length - 1 ? 84px : 0px;
                 name:           entry.val_str[FileEntryIdx.name_idx];
                 path:           entry.val_str[FileEntryIdx.path_idx];
                 size:           entry.val_str[FileEntryIdx.size_idx];
@@ -393,21 +421,21 @@ export component ResultsList {
 
 
     if root.has_group_actions && AppState.ignore_undo_visible : Rectangle {
-        x: 16px;
-        y: root.height - self.height - 86px;
-        width: min(root.width - 32px, 348px);
+        x: 12px;
+        y: root.height - self.height - 21px;
+        width: max(0px, min(root.width - 96px, 348px));
         height: 48px;
         z: 22;
         border-radius: 24px;
         background: CediniaColors.bg_dialog;
         border-width: 1px;
         border-color: CediniaColors.divider;
-        drop-shadow-blur: 20px;
-        drop-shadow-offset-y: 6px;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
         drop-shadow-color: CediniaColors.shadow_lg;
 
         HorizontalLayout {
-            padding-left: 18px;
+            padding-left: 16px;
             padding-right: 8px;
             spacing: 6px;
             alignment: LayoutAlignment.space-between;
@@ -422,22 +450,31 @@ export component ResultsList {
                 horizontal-stretch: 1.0;
             }
 
-            TouchButton {
-                label: Translations.undo_label_text;
-                min_h: 32px;
-                radius: 16px;
-                bg: CediniaColors.accent_muted;
-                fg: CediniaColors.accent_light;
-                clicked => { AppState.undo_ignore_similar_group(); }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                horizontal-stretch: 0.0;
+                TouchButton {
+                    label: Translations.undo_label_text;
+                    min_h: 32px;
+                    radius: 16px;
+                    bg: CediniaColors.accent_muted;
+                    fg: CediniaColors.accent_light;
+                    clicked => { AppState.undo_ignore_similar_group(); }
+                }
             }
 
-            TouchButton {
-                label: "×";
-                min_h: 32px;
-                radius: 16px;
-                bg: transparent;
-                fg: CediniaColors.text_secondary;
-                clicked => { AppState.ignore_undo_visible = false; }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                horizontal-stretch: 0.0;
+                CircleIconButton {
+                    size: 32px;
+                    icon: Icons.close;
+                    icon_size: 14px;
+                    bg: transparent;
+                    hover_bg: CediniaColors.bg_elevated;
+                    tint: CediniaColors.text_secondary;
+                    clicked => { AppState.ignore_undo_visible = false; }
+                }
             }
         }
     }

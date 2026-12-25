@@ -6,6 +6,7 @@ import { ScanState, SelectionSheet, SimilarGroupCard } from "../globals/common.s
 import { AppState, SimilarImagesSettings } from "../globals/app_state.slint";
 import { StatusChip } from "../components/status_chip.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
+import { CircleIconButton } from "../components/buttons/circle_icon_button.slint";
 import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
@@ -186,6 +187,7 @@ component GalleryImageCell {
     VerticalLayout {
         padding: 4px;
         spacing: 4px;
+        alignment: LayoutAlignment.start;
 
 
         Rectangle {
@@ -254,35 +256,43 @@ component GalleryImageCell {
 
         Rectangle {
             clip: true;
-            height: min(name_text.preferred-height, 27px);
+            // 36 px fits two full lines of Noto Sans SC at 12 px without clipping descenders.
+            height: min(name_text.preferred-height, 36px);
             name_text := Text {
                 width: parent.width;
                 text: root.img_name;
                 font-size: Fonts.caption;
+                font-weight: Fonts.semibold;
                 color: root.checked ? CediniaColors.accent_light : CediniaColors.text_primary;
                 wrap: word-wrap;
+                vertical-alignment: TextVerticalAlignment.top;
                 horizontal-alignment: TextHorizontalAlignment.center;
             }
         }
-        // Size and path grouped together with tight spacing so there is no
-        // visible gap between the file-size line and the directory line.
+        // Size/similarity and path grouped cleanly without stretched gaps.
         VerticalLayout {
-            spacing: 0px;
+            spacing: 2px;
+            alignment: LayoutAlignment.start;
 
-            Text {
-                text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
-                    ? root.img_size + "  " + root.img_val_str[4]
-                    : root.img_size;
-                font-size: Fonts.micro;
-                color: CediniaColors.text_secondary;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                wrap: no-wrap;
-                overflow: TextOverflow.elide;
+            Rectangle {
+                clip: true;
+                height: min(meta_text.preferred-height, 28px);
+                meta_text := Text {
+                    width: parent.width;
+                    text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
+                        ? root.img_size + " · " + root.img_val_str[4]
+                        : root.img_size;
+                    font-size: Fonts.micro;
+                    color: CediniaColors.text_secondary;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.top;
+                    wrap: word-wrap;
+                }
             }
             if root.img_val_str.length > 1 && root.img_val_str[1] != "" : Rectangle {
                 clip: true;
-                // Cap at ~3 lines (≈ 40 px at 10 px font + line spacing).
-                height: min(path_text.preferred-height, 40px);
+                // Cap at 2 lines (≈ 28 px at 10 px font).
+                height: min(path_text.preferred-height, 28px);
                 path_text := Text {
                     width: parent.width;
                     text: root.img_val_str[1];
@@ -291,8 +301,7 @@ component GalleryImageCell {
                     wrap: word-wrap;
                     // top: always show the beginning of the path, never the middle.
                     vertical-alignment: TextVerticalAlignment.top;
-                    // left: paths read naturally left-to-right.
-                    horizontal-alignment: TextHorizontalAlignment.left;
+                    horizontal-alignment: TextHorizontalAlignment.center;
                 }
             }
         }
@@ -326,13 +335,17 @@ component GalleryToggleBar {
                 padding-bottom: 6px;
                 spacing: 6px;
 
-                if AppState.selected_count > 0 : TouchButton {
-                    icon: Icons.trash;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.danger;
-                    fg: CediniaColors.fg_on_danger;
-                    clicked => { AppState.request_gallery_delete(); }
+                if AppState.selected_count > 0 : VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        icon: Icons.trash;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.danger;
+                        fg: CediniaColors.fg_on_danger;
+                        clicked => { AppState.request_gallery_delete(); }
+                    }
                 }
 
                 if AppState.selected_count > 0 : VerticalLayout {
@@ -347,31 +360,43 @@ component GalleryToggleBar {
 
                 Rectangle { horizontal-stretch: 1.0; }
 
-                TouchButton {
-                    label: Translations.select_label_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.bg_elevated;
-                    fg: CediniaColors.text_primary;
-                    clicked => { root.menu_state = SelectionSheet.Selection; }
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.select_label_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.bg_elevated;
+                        fg: CediniaColors.text_primary;
+                        clicked => { root.menu_state = SelectionSheet.Selection; }
+                    }
                 }
 
-                TouchButton {
-                    label: Translations.deselect_label_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.bg_elevated;
-                    fg: CediniaColors.text_secondary;
-                    clicked => { root.menu_state = SelectionSheet.Deselection; }
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.deselect_label_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.bg_elevated;
+                        fg: CediniaColors.text_secondary;
+                        clicked => { root.menu_state = SelectionSheet.Deselection; }
+                    }
                 }
 
-                TouchButton {
-                    label: Translations.list_label_text;
-                    min_h: 34px;
-                    radius: 17px;
-                    bg: CediniaColors.accent_muted;
-                    fg: CediniaColors.accent_light;
-                    clicked => { AppState.similar_images_gallery_mode = false; }
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    horizontal-stretch: 0.0;
+                    TouchButton {
+                        label: Translations.list_label_text;
+                        min_h: 34px;
+                        radius: 17px;
+                        bg: CediniaColors.accent_muted;
+                        fg: CediniaColors.accent_light;
+                        clicked => { AppState.similar_images_gallery_mode = false; }
+                    }
                 }
             }
         }
@@ -459,9 +484,11 @@ export component SimilarImagesGallery {
         // not wrapped inside an intermediate component.
         if groups.length > 0 : gallery_scroll := ListView {
             vertical-stretch: 1.0;
+            vertical-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
             for group[group_idx] in root.groups : Rectangle {
-                height: grp_card.preferred-height + 10px;
+                height: grp_card.preferred-height + 10px + (group_idx == root.groups.length - 1 ? 84px : 0px);
                 background: transparent;
 
                 grp_card := Rectangle {
@@ -528,7 +555,7 @@ export component SimilarImagesGallery {
                             }
                             handle-swipe-left: true;
                             handle-swipe-right: true;
-                            height: 244px;
+                            height: max(206px, hl.preferred-height);
                             swiped => {
                                 self.committed_x = min(0px, max(self.min_offset, self.committed_x + self.current-position.x - self.pressed-position.x));
                             }
@@ -545,6 +572,9 @@ export component SimilarImagesGallery {
                                         }
                                     ]
                                     for img[item_idx] in group.items : GalleryImageCell {
+                                        width: group.items.length <= 2
+                                            ? max(120px, (sgr.width - 6px) / 2)
+                                            : max(136px, min(172px, (sgr.width - 12px) * 0.46));
                                         thumbnail:       img.thumbnail;
                                         img_name:        img.name;
                                         img_size:        img.size;
@@ -742,21 +772,21 @@ export component SimilarImagesGallery {
 
 
     if AppState.ignore_undo_visible : Rectangle {
-        x: 16px;
-        y: root.height - self.height - 86px;
-        width: min(root.width - 32px, 348px);
+        x: 12px;
+        y: root.height - self.height - 21px;
+        width: max(0px, min(root.width - 96px, 348px));
         height: 48px;
         z: 22;
         border-radius: 24px;
         background: CediniaColors.bg_dialog;
         border-width: 1px;
         border-color: CediniaColors.divider;
-        drop-shadow-blur: 20px;
-        drop-shadow-offset-y: 6px;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
         drop-shadow-color: CediniaColors.shadow_lg;
 
         HorizontalLayout {
-            padding-left: 18px;
+            padding-left: 16px;
             padding-right: 8px;
             spacing: 6px;
             alignment: LayoutAlignment.space-between;
@@ -771,22 +801,31 @@ export component SimilarImagesGallery {
                 horizontal-stretch: 1.0;
             }
 
-            TouchButton {
-                label: Translations.undo_label_text;
-                min_h: 32px;
-                radius: 16px;
-                bg: CediniaColors.accent_muted;
-                fg: CediniaColors.accent_light;
-                clicked => { AppState.undo_ignore_similar_group(); }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                horizontal-stretch: 0.0;
+                TouchButton {
+                    label: Translations.undo_label_text;
+                    min_h: 32px;
+                    radius: 16px;
+                    bg: CediniaColors.accent_muted;
+                    fg: CediniaColors.accent_light;
+                    clicked => { AppState.undo_ignore_similar_group(); }
+                }
             }
 
-            TouchButton {
-                label: "×";
-                min_h: 32px;
-                radius: 16px;
-                bg: transparent;
-                fg: CediniaColors.text_secondary;
-                clicked => { AppState.ignore_undo_visible = false; }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                horizontal-stretch: 0.0;
+                CircleIconButton {
+                    size: 32px;
+                    icon: Icons.close;
+                    icon_size: 14px;
+                    bg: transparent;
+                    hover_bg: CediniaColors.bg_elevated;
+                    tint: CediniaColors.text_secondary;
+                    clicked => { AppState.ignore_undo_visible = false; }
+                }
             }
         }
     }
