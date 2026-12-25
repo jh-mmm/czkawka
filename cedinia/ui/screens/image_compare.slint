@@ -4,7 +4,7 @@ import { CediniaColors } from "../globals/colors.slint";
 import { AppState } from "../globals/app_state.slint";
 import { Translations } from "../globals/translations.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
-import { ScrollView, Slider } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 
 enum CompareMode { Normal, Split, Overlay, Diff }
 
@@ -49,6 +49,8 @@ component CompareIconBtn inherits Rectangle {
 }
 
 export component ImageCompareOverlay inherits Rectangle {
+    in property <length> top_inset:    0px;
+    in property <length> bottom_inset: 0px;
 
     private property <CompareMode> compare_mode: CompareMode.Normal;
     private property <bool>  info_visible:  false;
@@ -96,15 +98,15 @@ export component ImageCompareOverlay inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        // Top action bar (MIUIX clean header surface)
+        // Top action bar (MIUIX clean header surface extending under status bar)
         Rectangle {
-            height: 58px;
+            height: 56px + root.top_inset;
             background: CediniaColors.bg_surface;
 
             HorizontalLayout {
                 padding-left:  8px;
                 padding-right: 8px;
-                padding-top:   8px;
+                padding-top:   root.top_inset + 8px;
                 padding-bottom: 8px;
                 spacing: 4px;
 
@@ -625,10 +627,10 @@ export component ImageCompareOverlay inherits Rectangle {
             }
         }
 
-        // Slider row (split or overlay mode)
+        // Slider row (split or overlay mode) - custom MIUIX capsule slider matching CediniaColors
         if compare_mode == CompareMode.Split || compare_mode == CompareMode.Overlay: Rectangle {
             height: 52px;
-            background: CediniaColors.bg_elevated;
+            background: CediniaColors.bg_surface;
 
             // Top border
             Rectangle {
@@ -637,12 +639,75 @@ export component ImageCompareOverlay inherits Rectangle {
             }
 
             HorizontalLayout {
-                padding: 12px; spacing: 10px;
-                Slider {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
                     horizontal-stretch: 1.0;
-                    value: root.slider_value;
-                    minimum: 0.0; maximum: 1.0;
-                    changed(v) => { root.slider_value = v; }
+
+                    slider_track := Rectangle {
+                        height: 36px;
+                        background: transparent;
+
+                    // Recessed capsule rail
+                    Rectangle {
+                        x: 11px;
+                        y: (parent.height - 6px) / 2;
+                        width: max(0px, parent.width - 22px);
+                        height: 6px;
+                        border-radius: 3px;
+                        background: CediniaColors.divider;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width * root.slider_value;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: CediniaColors.accent;
+                        }
+                    }
+
+                    // Circular thumb
+                    Rectangle {
+                        x: (parent.width - 22px) * root.slider_value;
+                        y: (parent.height - 22px) / 2;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: CediniaColors.toggle_knob;
+                        border-width: 2px;
+                        border-color: CediniaColors.accent;
+                        drop-shadow-blur: 6px;
+                        drop-shadow-offset-y: 1px;
+                        drop-shadow-color: CediniaColors.shadow_md;
+                    }
+
+                    slider_ta := TouchArea {
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && slider_track.width > 22px) {
+                                root.slider_value = min(1.0, max(0.0, (self.mouse-x - 11px) / (slider_track.width - 22px)));
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && slider_track.width > 22px) {
+                                root.slider_value = min(1.0, max(0.0, (self.mouse-x - 11px) / (slider_track.width - 22px)));
+                            }
+                        }
+                    }
+                }
+                }
+
+                Text {
+                    text: Math.round(root.slider_value * 100) + "%";
+                    color: CediniaColors.text_secondary;
+                    font-size: Fonts.caption;
+                    font-weight: Fonts.semibold;
+                    min-width: 34px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    vertical-alignment: TextVerticalAlignment.center;
                 }
             }
         }
@@ -747,7 +812,6 @@ export component ImageCompareOverlay inherits Rectangle {
             }
 
             HorizontalLayout {
-                alignment: LayoutAlignment.center;
                 spacing: 8px;
                 padding-left: 12px;
                 padding-right: 12px;
@@ -785,6 +849,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Normal ? Fonts.bold : Fonts.regular;
                                 horizontal-alignment: TextHorizontalAlignment.center;
                                 vertical-alignment:   TextVerticalAlignment.center;
+                                overflow: TextOverflow.elide;
                             }
                         }
 
@@ -809,6 +874,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Split ? Fonts.bold : Fonts.regular;
                                 horizontal-alignment: TextHorizontalAlignment.center;
                                 vertical-alignment:   TextVerticalAlignment.center;
+                                overflow: TextOverflow.elide;
                             }
                         }
 
@@ -833,6 +899,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Overlay ? Fonts.bold : Fonts.regular;
                                 horizontal-alignment: TextHorizontalAlignment.center;
                                 vertical-alignment:   TextVerticalAlignment.center;
+                                overflow: TextOverflow.elide;
                             }
                         }
 
@@ -858,6 +925,7 @@ export component ImageCompareOverlay inherits Rectangle {
                                 font-size: Fonts.caption; font-weight: compare_mode == CompareMode.Diff ? Fonts.bold : Fonts.regular;
                                 horizontal-alignment: TextHorizontalAlignment.center;
                                 vertical-alignment:   TextVerticalAlignment.center;
+                                overflow: TextOverflow.elide;
                             }
                         }
                     }
@@ -894,9 +962,9 @@ export component ImageCompareOverlay inherits Rectangle {
             }
         }
 
-        // Thumbnail strip
+        // Thumbnail strip (extends cleanly into bottom safe area)
         Rectangle {
-            height: 122px;
+            height: 118px + root.bottom_inset;
             background: CediniaColors.bg_primary;
 
             Rectangle {
@@ -906,15 +974,17 @@ export component ImageCompareOverlay inherits Rectangle {
 
             ScrollView {
                 y: 1px;
-                height: parent.height - 1px;
+                width: parent.width;
+                height: 117px;
                 vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                 horizontal-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
-                content-width: AppState.compare_images.length * 98px + 16px;
+                content-height: self.height;
+                content-width: max(self.width, strip_hl.preferred-width);
 
-                HorizontalLayout {
-                    width: AppState.compare_images.length * 98px + 16px;
+                strip_hl := HorizontalLayout {
+                    height: 117px;
                     alignment: LayoutAlignment.start;
-                    spacing: 6px;
+                    spacing: 8px;
                     padding: 8px;
 
                     for img[idx] in AppState.compare_images: VerticalLayout {

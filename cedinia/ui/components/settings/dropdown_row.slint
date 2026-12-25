@@ -36,7 +36,6 @@ export component DropdownRow {
                 padding-top: 10px;
                 padding-bottom: 10px;
                 spacing: 12px;
-                alignment: LayoutAlignment.center;
 
                 if root.label != "" : VerticalLayout {
                     horizontal-stretch: 1.0;
@@ -59,8 +58,7 @@ export component DropdownRow {
                 }
 
                 HorizontalLayout {
-                    spacing: 4px;
-                    alignment: LayoutAlignment.center;
+                    spacing: 6px;
                     horizontal-stretch: root.label == "" ? 1.0 : 0.0;
 
                     Text {

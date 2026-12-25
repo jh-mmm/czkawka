@@ -257,7 +257,7 @@ export component SettingsScreen {
         }
 
         if active_tab == SettingsTab.General && AppState.system_notifications_blocked : Rectangle {
-            height: 60px;
+            height: max(60px, notif_banner_hl.preferred-height + 8px);
             background: CediniaColors.bg_primary;
 
             Rectangle {
@@ -268,9 +268,11 @@ export component SettingsScreen {
                 border-radius: 16px;
                 background: CediniaColors.warning.with-alpha(0.12);
 
-                HorizontalLayout {
+                notif_banner_hl := HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 12px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
                     spacing: 10px;
 
                     IconLabel {
@@ -476,7 +478,6 @@ export component SettingsScreen {
                                 padding-top: 10px;
                                 padding-bottom: 10px;
                                 spacing: 12px;
-                                alignment: LayoutAlignment.space-between;
 
                                 ignored_col := VerticalLayout {
                                     horizontal-stretch: 1.0;

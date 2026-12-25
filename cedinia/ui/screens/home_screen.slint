@@ -37,7 +37,6 @@ component ToolCard {
             padding-left: 16px;
             padding-right: 14px;
             spacing: 14px;
-            alignment: LayoutAlignment.start;
 
             VerticalLayout {
                 alignment: LayoutAlignment.center;
@@ -110,6 +109,7 @@ export component HomeScreen {
         Flickable {
             horizontal-stretch: 1.0;
             vertical-stretch: 1.0;
+            content-height: max(cards.preferred-height, self.height);
             cards := VerticalLayout {
                 width: parent.width;
                 padding-left: 12px;

@@ -252,15 +252,15 @@ export component MainWindow inherits Window {
     }
 
 
-    // Image Compare overlay (full-screen, above all normal content)
+    // Image Compare overlay (full-screen edge-to-edge, handles its own top/bottom insets)
     if AppState.compare_visible: ImageCompareOverlay {
         z: 100;
         x: 0;
-        y: root.safe-area-insets.top;
+        y: 0;
         width: root.width;
-        height: root.height
-            - root.safe-area-insets.top
-            - root.bottom_inset;
+        height: root.height;
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: root.bottom_inset;
     }
 
     if AppState.scan_state == ScanState.Stopping : Rectangle {
