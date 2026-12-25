@@ -170,7 +170,8 @@ component DynamicToolItem {
 }
 
 export component BottomNavBar {
-    height: 66px;
+    in property <length> bottom_inset: 0px;
+    height: 66px + root.bottom_inset;
     horizontal-stretch: 1.0;
 
     Rectangle {
@@ -187,34 +188,42 @@ export component BottomNavBar {
             background: CediniaColors.divider;
         }
 
-        HorizontalLayout {
-            alignment: LayoutAlignment.stretch;
-            padding-left: 8px;
-            padding-right: 8px;
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-bottom: root.bottom_inset;
+            spacing: 0px;
 
-            NavItem {
-                horizontal-stretch: 1.0;
-                label: Translations.nav_home_text;
-                tool: ActiveTool.Home;
-                icon: @image-url("../../icons/cedinia_home.svg");
-            }
+            HorizontalLayout {
+                height: 66px;
+                alignment: LayoutAlignment.stretch;
+                padding-left: 8px;
+                padding-right: 8px;
 
-            DynamicToolItem {
-                horizontal-stretch: 1.0;
-            }
+                NavItem {
+                    horizontal-stretch: 1.0;
+                    label: Translations.nav_home_text;
+                    tool: ActiveTool.Home;
+                    icon: @image-url("../../icons/cedinia_home.svg");
+                }
 
-            NavItem {
-                horizontal-stretch: 1.0;
-                label: Translations.nav_dirs_text;
-                tool: ActiveTool.Directories;
-                icon: @image-url("../../icons/cedinia_folder.svg");
-            }
+                DynamicToolItem {
+                    horizontal-stretch: 1.0;
+                }
 
-            NavItem {
-                horizontal-stretch: 1.0;
-                label: Translations.nav_settings_text;
-                tool: ActiveTool.Settings;
-                icon: @image-url("../../icons/cedinia_more.svg");
+                NavItem {
+                    horizontal-stretch: 1.0;
+                    label: Translations.nav_dirs_text;
+                    tool: ActiveTool.Directories;
+                    icon: @image-url("../../icons/cedinia_folder.svg");
+                }
+
+                NavItem {
+                    horizontal-stretch: 1.0;
+                    label: Translations.nav_settings_text;
+                    tool: ActiveTool.Settings;
+                    icon: @image-url("../../icons/cedinia_more.svg");
+                }
             }
         }
     }

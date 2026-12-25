@@ -68,7 +68,9 @@ fn android_main(android_app: slint::android::AndroidApp) {
     file_picker_android::setup_nav_bar();
     log::info!("android_main: nav bar pinned");
     let rect = android_app.content_rect();
-    let inset_bottom_px = if rect.bottom > 0 { 0.0f32 } else { 48.0 * scale };
+    // Do not seed a hardcoded 48dp bottom inset before Android reports layout bounds;
+    // the startup inset timer and Slint's safe-area-insets will provide the real inset.
+    let inset_bottom_px = 0.0f32;
     log::info!("android_main: content_rect={:?} inset_bottom={}", rect, inset_bottom_px);
     log::info!("android_main: launching app UI");
     app::run_app_with_insets(inset_bottom_px, scale, android_app);

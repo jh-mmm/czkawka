@@ -298,12 +298,18 @@ fn run_app_inner(
                 if rect.bottom > 0 {
                     if let Some(win) = weak.upgrade() {
                         let window_height = win.window().size().height as f32;
-                        let nav_bar_px = window_height - rect.bottom as f32;
-                        if nav_bar_px > 0.0 {
-                            win.global::<AppState>().set_inset_bottom(nav_bar_px / scale);
+                        if window_height > 0.0 {
+                            let nav_bar_px = (window_height - rect.bottom as f32).max(0.0);
+                            let inset_lp = nav_bar_px / scale;
+                            log::info!(
+                                "inset_timer: window_height={window_height} rect={rect:?} nav_bar_px={nav_bar_px} inset_lp={inset_lp}"
+                            );
+                            win.global::<AppState>().set_inset_bottom(inset_lp);
+                            inset_timer_clone.stop();
                         }
+                    } else {
+                        inset_timer_clone.stop();
                     }
-                    inset_timer_clone.stop();
                 }
             });
         }

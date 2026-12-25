@@ -48,6 +48,7 @@ export component MainWindow inherits Window {
     in-out property <[DirectoryEntry]>   included_dirs_model:      [];
     in-out property <[DirectoryEntry]>   excluded_dirs_model:      [];
 
+    property <length> bottom_inset: max(AppState.inset_bottom, root.safe-area-insets.bottom);
     property <bool> _os_dark_watch: Palette.color-scheme == ColorScheme.dark;
 
     init => {
@@ -66,7 +67,7 @@ export component MainWindow inherits Window {
         spacing: 0px;
         width: parent.width;
         padding-top:    root.safe-area-insets.top;
-        padding-bottom: max(AppState.inset_bottom, root.safe-area-insets.bottom);
+        padding-bottom: 0px;
 
         TopAppBar {
             title: AppState.active_tool == ActiveTool.Home             ? "Cedinia"
@@ -245,7 +246,9 @@ export component MainWindow inherits Window {
             }
         }
 
-        BottomNavBar {}
+        BottomNavBar {
+            bottom_inset: root.bottom_inset;
+        }
     }
 
 
@@ -257,7 +260,7 @@ export component MainWindow inherits Window {
         width: root.width;
         height: root.height
             - root.safe-area-insets.top
-            - max(AppState.inset_bottom, root.safe-area-insets.bottom);
+            - root.bottom_inset;
     }
 
     if AppState.scan_state == ScanState.Stopping : Rectangle {
