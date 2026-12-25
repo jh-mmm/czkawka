@@ -178,18 +178,20 @@ export component ResultsList {
                 is_even:        mod(idx, 2) == 0;
                 extra_as_line2: root.extra_as_line2 && !entry.is_header;
                 has_group_actions: root.has_group_actions;
-                toggle_checked => { AppState.toggle_file_checked(idx); }
-                ignore_group   => { AppState.ignore_similar_group_by_flat_idx(idx); }
-                compare_group  => { AppState.compare_open_by_flat_idx(idx); }
-                open_item   => { AppState.open_path(entry.val_str[FileEntryIdx.path_idx] == "" ? entry.val_str[FileEntryIdx.name_idx] : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx]); }
-                open_parent => { AppState.open_parent_folder(entry.val_str[FileEntryIdx.path_idx]); }
+                toggle_checked => { if (!AppState.compare_visible) { AppState.toggle_file_checked(idx); } }
+                ignore_group   => { if (!AppState.compare_visible) { AppState.ignore_similar_group_by_flat_idx(idx); } }
+                compare_group  => { if (!AppState.compare_visible) { AppState.compare_open_by_flat_idx(idx); } }
+                open_item   => { if (!AppState.compare_visible) { AppState.open_path(entry.val_str[FileEntryIdx.path_idx] == "" ? entry.val_str[FileEntryIdx.name_idx] : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx]); } }
+                open_parent => { if (!AppState.compare_visible) { AppState.open_parent_folder(entry.val_str[FileEntryIdx.path_idx]); } }
                 long_pressed => {
-                    root.ctx_item_name   = entry.val_str[FileEntryIdx.name_idx];
-                    root.ctx_open_file   = entry.val_str[FileEntryIdx.path_idx] == ""
-                        ? entry.val_str[FileEntryIdx.name_idx]
-                        : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx];
-                    root.ctx_open_folder = entry.val_str[FileEntryIdx.path_idx];
-                    root.ctx_open_visible = true;
+                    if (!AppState.compare_visible) {
+                        root.ctx_item_name   = entry.val_str[FileEntryIdx.name_idx];
+                        root.ctx_open_file   = entry.val_str[FileEntryIdx.path_idx] == ""
+                            ? entry.val_str[FileEntryIdx.name_idx]
+                            : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx];
+                        root.ctx_open_folder = entry.val_str[FileEntryIdx.path_idx];
+                        root.ctx_open_visible = true;
+                    }
                 }
             }
         }

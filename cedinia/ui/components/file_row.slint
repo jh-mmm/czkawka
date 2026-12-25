@@ -44,7 +44,7 @@ export component FileRow {
         }
     }
 
-    property <length> row_height: root.is_header ? (root.has_group_actions ? 46px : 38px) : 84px;
+    property <length> row_height: root.is_header ? (root.has_group_actions ? 52px : 38px) : 84px;
     height: root.row_height + root.bottom_spacer;
 
     Rectangle {
@@ -136,6 +136,7 @@ export component FileRow {
             padding-left: 16px;
             padding-right: 12px;
             padding-top: 6px;
+            padding-bottom: root.has_group_actions ? 6px : 0px;
             spacing: 8px;
             Text {
                 text: root.name;
@@ -147,16 +148,16 @@ export component FileRow {
                 horizontal-stretch: 1.0;
             }
             if root.has_group_actions : HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
                 alignment: LayoutAlignment.center;
 
                 VerticalLayout {
                     alignment: LayoutAlignment.center;
                     horizontal-stretch: 0.0;
                     Rectangle {
-                        height: 28px;
-                        width: hdr_ign_lbl.preferred-width + 20px;
-                        border-radius: 14px;
+                        height: max(36px, hdr_ign_lbl.preferred-height + 16px);
+                        width: hdr_ign_lbl.preferred-width + 30px;
+                        border-radius: self.height / 2;
                         background: hdr_ign_ta.pressed
                             ? CediniaColors.divider
                             : hdr_ign_ta.has-hover
@@ -169,7 +170,7 @@ export component FileRow {
                         hdr_ign_lbl := Text {
                             text: Translations.ignore_label_text;
                             color: CediniaColors.text_secondary;
-                            font-size: Fonts.caption;
+                            font-size: Fonts.body;
                             font-weight: Fonts.semibold;
                             horizontal-alignment: TextHorizontalAlignment.center;
                             vertical-alignment: TextVerticalAlignment.center;
@@ -181,9 +182,9 @@ export component FileRow {
                     alignment: LayoutAlignment.center;
                     horizontal-stretch: 0.0;
                     Rectangle {
-                        height: 28px;
-                        width: hdr_cmp_lbl.preferred-width + 20px;
-                        border-radius: 14px;
+                        height: max(36px, hdr_cmp_lbl.preferred-height + 16px);
+                        width: hdr_cmp_lbl.preferred-width + 30px;
+                        border-radius: self.height / 2;
                         background: hdr_cmp_ta.pressed
                             ? CediniaColors.accent.darker(0.1)
                             : CediniaColors.accent_muted;
@@ -194,7 +195,7 @@ export component FileRow {
                         hdr_cmp_lbl := Text {
                             text: Translations.compare_label_text;
                             color: hdr_cmp_ta.pressed ? CediniaColors.fg_on_accent : CediniaColors.accent_light;
-                            font-size: Fonts.caption;
+                            font-size: Fonts.body;
                             font-weight: Fonts.bold;
                             horizontal-alignment: TextHorizontalAlignment.center;
                             vertical-alignment: TextVerticalAlignment.center;

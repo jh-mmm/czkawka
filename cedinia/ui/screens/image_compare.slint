@@ -95,6 +95,13 @@ export component ImageCompareOverlay inherits Rectangle {
         root._dragging = false;
     }
 
+    // Block all pointer and scroll events so touches never pass through to the underlying page.
+    TouchArea {
+        scroll-event(event) => {
+            return EventResult.accept;
+        }
+    }
+
     VerticalLayout {
         spacing: 0px;
 

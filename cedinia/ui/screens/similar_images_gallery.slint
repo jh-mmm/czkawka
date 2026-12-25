@@ -28,9 +28,9 @@ component GroupThumbTrigger inherits Rectangle {
 component GroupIgnoreBtn inherits Rectangle {
     in property <int> group_idx;
 
-    height: 30px;
-    width: lbl.preferred-width + 20px;
-    border-radius: 15px;
+    height: max(36px, lbl.preferred-height + 16px);
+    width: lbl.preferred-width + 30px;
+    border-radius: self.height / 2;
     background: ta.pressed
         ? CediniaColors.divider
         : ta.has-hover
@@ -39,13 +39,14 @@ component GroupIgnoreBtn inherits Rectangle {
     animate background { duration: 80ms; }
 
     ta := TouchArea {
+        enabled: !AppState.compare_visible;
         clicked => { AppState.ignore_similar_group(root.group_idx); }
     }
 
     lbl := Text {
         text: Translations.ignore_label_text;
         color: CediniaColors.text_secondary;
-        font-size: Fonts.caption;
+        font-size: Fonts.body;
         font-weight: Fonts.semibold;
         horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment:   TextVerticalAlignment.center;
@@ -55,9 +56,9 @@ component GroupIgnoreBtn inherits Rectangle {
 component GroupCompareBtn inherits Rectangle {
     in property <int> group_idx;
 
-    height: 30px;
-    width: lbl.preferred-width + 20px;
-    border-radius: 15px;
+    height: max(36px, lbl.preferred-height + 16px);
+    width: lbl.preferred-width + 30px;
+    border-radius: self.height / 2;
     background: ta.pressed
         ? CediniaColors.accent.darker(0.1)
         : ta.has-hover
@@ -66,13 +67,14 @@ component GroupCompareBtn inherits Rectangle {
     animate background { duration: 80ms; }
 
     ta := TouchArea {
+        enabled: !AppState.compare_visible;
         clicked => { AppState.compare_open(root.group_idx); }
     }
 
     lbl := Text {
         text: Translations.compare_label_text;
         color: CediniaColors.fg_on_accent;
-        font-size: Fonts.caption;
+        font-size: Fonts.body;
         font-weight: Fonts.bold;
         horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment:   TextVerticalAlignment.center;
@@ -136,6 +138,7 @@ component GalleryImageCell {
     width: 170px;
 
     ta := TouchArea {
+        enabled: !AppState.compare_visible;
         clicked => {
             if (root.lp_fired) {
                 root.lp_fired = false;
@@ -508,7 +511,7 @@ export component SimilarImagesGallery {
                         spacing: 6px;
 
                         Rectangle {
-                            height: 36px;
+                            height: max(40px, compare_btn.height + 4px);
                             background: transparent;
 
                             GroupThumbTrigger {
@@ -520,7 +523,7 @@ export component SimilarImagesGallery {
                                 x: 4px;
                                 y: 0px;
                                 height: parent.height;
-                                width: max(0px, parent.width - 16px - compare_btn.width - ignore_btn.width - 12px);
+                                width: max(0px, ignore_btn.x - 12px);
                                 text: group.label;
                                 color: CediniaColors.text_primary;
                                 font-size: Fonts.body_lg;
@@ -531,7 +534,7 @@ export component SimilarImagesGallery {
 
                             ignore_btn := GroupIgnoreBtn {
                                 group_idx: group_idx;
-                                x: compare_btn.x - self.width - 6px;
+                                x: compare_btn.x - self.width - 8px;
                                 y: (parent.height - self.height) / 2;
                             }
 
