@@ -159,6 +159,11 @@ settings_ignore_same_resolution = 忽略具有相同分辨率的图像
 settings_appearance_label = 外观
 settings_dark_theme = 暗色主题
 settings_dark_theme_desc = 使用暗色方案
+settings_theme_mode = 主题模式
+settings_theme_mode_desc = 跟随系统或手动切换浅色 / 深色
+settings_theme_system = 跟随系统
+settings_theme_light = 浅色
+settings_theme_dark = 深色
 # Settings - Diagnostics tab
 diagnostics_header = 诊断
 diagnostics_thumbnails = 缩略图缓存

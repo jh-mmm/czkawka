@@ -197,6 +197,11 @@ settings_ignore_same_resolution = Ignore images with the same resolution
 settings_appearance_label = APPEARANCE
 settings_dark_theme = Dark theme
 settings_dark_theme_desc = Use dark colour scheme
+settings_theme_mode = Theme mode
+settings_theme_mode_desc = Follow system or pick light / dark
+settings_theme_system = System
+settings_theme_light = Light
+settings_theme_dark = Dark
 
 # Settings - Diagnostics tab
 diagnostics_header = DIAGNOSTICS

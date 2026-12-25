@@ -287,6 +287,11 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_settings_appearance_label_text(flc!("settings_appearance_label").into());
     t.set_settings_dark_theme_text(flc!("settings_dark_theme").into());
     t.set_settings_dark_theme_desc_text(flc!("settings_dark_theme_desc").into());
+    t.set_settings_theme_mode_text(flc!("settings_theme_mode").into());
+    t.set_settings_theme_mode_desc_text(flc!("settings_theme_mode_desc").into());
+    t.set_settings_theme_system_text(flc!("settings_theme_system").into());
+    t.set_settings_theme_light_text(flc!("settings_theme_light").into());
+    t.set_settings_theme_dark_text(flc!("settings_theme_dark").into());
     t.set_compare_label_text(flc!("compare_label").into());
     t.set_compare_loading_text(flc!("compare_loading").into());
     t.set_compare_cancelling_text(flc!("compare_cancelling").into());
@@ -322,6 +327,7 @@ pub(crate) fn translate_items(app: &MainWindow) {
     let combo_items = StringComboBoxItems::new();
 
     let g = app.global::<GeneralSettings>();
+    g.set_theme_mode_options(make_options(&combo_items.theme_mode));
     g.set_min_file_size_options(make_options(&combo_items.min_file_size));
     g.set_max_file_size_options(make_options(&combo_items.max_file_size));
 

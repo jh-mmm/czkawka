@@ -433,6 +433,11 @@ pub(crate) fn wire_save_settings_now(
     let weak = window.as_weak();
     window.global::<AppState>().on_save_settings_now(move || {
         let win = weak.upgrade().expect("Failed to upgrade app :(");
+        #[cfg(target_os = "android")]
+        {
+            let sys_dark = crate::file_picker_android::is_system_dark_mode();
+            win.global::<GeneralSettings>().set_system_dark_theme(sys_dark);
+        }
         let settings = collect_settings_from_gui(&win);
         save_settings(&settings);
         crate::settings::save_dirs(

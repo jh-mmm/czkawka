@@ -1,3 +1,4 @@
+import { Icons } from "../globals/icons.slint";
 import { Fonts } from "../globals/fonts.slint";
 import { CediniaColors } from "../globals/colors.slint";
 import { ActiveTool } from "../globals/common.slint";
@@ -88,6 +89,7 @@ component DynamicToolItem {
       : t == ActiveTool.SameMusic        ? Translations.tool_same_music_text
       : t == ActiveTool.BadNames         ? Translations.tool_bad_names_text
       : t == ActiveTool.ExifRemover      ? Translations.tool_exif_remover_text
+      : t == ActiveTool.SimilarVideos    ? Translations.tool_similar_videos_text
       : t == ActiveTool.DiskUsage        ? Translations.tool_disk_usage_text
       : t == ActiveTool.FileSearch       ? Translations.tool_file_search_text
       : "Cedinia";
@@ -95,6 +97,16 @@ component DynamicToolItem {
     property <image> t_icon:
         t == ActiveTool.SimilarImages    ? @image-url("../../icons/cedinia_image.svg")
       : t == ActiveTool.EmptyFolders     ? @image-url("../../icons/cedinia_folder_empty.svg")
+      : t == ActiveTool.EmptyFiles       ? Icons.file
+      : t == ActiveTool.TemporaryFiles   ? Icons.trash
+      : t == ActiveTool.BigFiles         ? Icons.archive
+      : t == ActiveTool.BrokenFiles      ? Icons.warning
+      : t == ActiveTool.BadExtensions    ? Icons.tag
+      : t == ActiveTool.SameMusic        ? Icons.music
+      : t == ActiveTool.BadNames         ? Icons.edit
+      : t == ActiveTool.ExifRemover      ? Icons.camera
+      : t == ActiveTool.SimilarVideos    ? Icons.video
+      : t == ActiveTool.DiskUsage        ? Icons.chart
       : @image-url("../../icons/cedinia_duplicate.svg");
 
     property <bool> is_active: AppState.active_tool == root.t;

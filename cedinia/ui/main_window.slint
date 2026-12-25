@@ -1,4 +1,5 @@
 import "./fonts/NotoSansSC-Regular.otf";
+import { Palette } from "std-widgets.slint";
 import { Icons } from "globals/icons.slint";
 import { Fonts } from "globals/fonts.slint";
 import { CediniaColors } from "globals/colors.slint";
@@ -46,6 +47,20 @@ export component MainWindow inherits Window {
     in-out property <[FileEntry]>        similar_videos_model:     [];
     in-out property <[DirectoryEntry]>   included_dirs_model:      [];
     in-out property <[DirectoryEntry]>   excluded_dirs_model:      [];
+
+    property <bool> _os_dark_watch: Palette.color-scheme == ColorScheme.dark;
+
+    init => {
+        if (AppState.is_desktop) {
+            GeneralSettings.system_dark_theme = _os_dark_watch;
+        }
+    }
+
+    changed _os_dark_watch => {
+        if (AppState.is_desktop) {
+            GeneralSettings.system_dark_theme = _os_dark_watch;
+        }
+    }
 
     VerticalLayout {
         spacing: 0px;

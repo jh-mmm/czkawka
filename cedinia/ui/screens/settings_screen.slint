@@ -368,10 +368,15 @@ export component SettingsScreen {
                     CategoryLabel { label: Translations.settings_appearance_label_text; }
 
                     SettingsCard {
-                        ToggleRow {
-                            label: Translations.settings_dark_theme_text;
-                            description: Translations.settings_dark_theme_desc_text;
-                            value <=> GeneralSettings.use_dark_theme;
+                        SegmentRow {
+                            label: Translations.settings_theme_mode_text;
+                            description: Translations.settings_theme_mode_desc_text
+                                + " · "
+                                + (GeneralSettings.use_dark_theme
+                                    ? Translations.settings_theme_dark_text
+                                    : Translations.settings_theme_light_text);
+                            options: GeneralSettings.theme_mode_options;
+                            selected <=> GeneralSettings.theme_mode_idx;
                         }
                     }
 

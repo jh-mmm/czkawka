@@ -5,7 +5,10 @@ export global GeneralSettings {
     in-out property <bool>   ignore_hidden:               true;
     in-out property <bool>   show_notification:           false;
     in-out property <bool>   notify_only_background:      true;
-    in-out property <bool>   use_dark_theme:              true;
+    in-out property <int>    theme_mode_idx:              0; // 0: System, 1: Light, 2: Dark
+    in-out property <[string]> theme_mode_options:          ["System", "Light", "Dark"];
+    in-out property <bool>   system_dark_theme:           false;
+    in-out property <bool>   use_dark_theme:              theme_mode_idx == 0 ? system_dark_theme : theme_mode_idx == 2;
 
     in-out property <int>    min_file_size_idx:    0;
     in-out property <[string]> min_file_size_options: ["Brak", "1 KB", "8 KB", "64 KB", "1 MB"];

@@ -12,6 +12,7 @@ android_bridge! {
         static fn open_file(path: &str);
         static fn open_folder(path: &str);
         static fn setup_nav_bar();
+        static fn is_system_dark_mode() -> bool;
         static fn apply_theme_to_system_bars(dark_theme: bool);
         static fn acquire_wake_lock();
         static fn release_wake_lock();
@@ -53,6 +54,10 @@ pub fn open_folder(path: &str) {
 
 pub fn setup_nav_bar() {
     FilePicker::setup_nav_bar().log_err("setup_nav_bar");
+}
+
+pub fn is_system_dark_mode() -> bool {
+    FilePicker::is_system_dark_mode().unwrap_or(false)
 }
 
 pub fn apply_theme_to_system_bars(dark_theme: bool) {

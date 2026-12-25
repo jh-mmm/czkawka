@@ -271,7 +271,9 @@ fn run_app_inner(
     apply_settings_to_gui(&window, &loaded_settings);
 
     #[cfg(target_os = "android")]
-    crate::file_picker_android::apply_theme_to_system_bars(loaded_settings.use_dark_theme);
+    crate::file_picker_android::apply_theme_to_system_bars(
+        window.global::<crate::GeneralSettings>().get_use_dark_theme(),
+    );
 
     translate_items(&window);
     set_initial_gui_infos(&window);
@@ -413,6 +415,10 @@ fn run_app_inner(
     let mut last_thumb_gen: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     #[cfg(target_os = "android")]
     let mut perm_poll_counter: u32 = 0;
+    #[cfg(target_os = "android")]
+    let mut theme_poll_counter: u32 = 0;
+    #[cfg(target_os = "android")]
+    let mut last_applied_dark_theme: bool = window.global::<crate::GeneralSettings>().get_use_dark_theme();
     timer.start(TimerMode::Repeated, std::time::Duration::from_millis(50), move || {
         let win = weak
             .upgrade()
@@ -511,6 +517,21 @@ fn run_app_inner(
 
         #[cfg(target_os = "android")]
         {
+            theme_poll_counter += 1;
+            if theme_poll_counter >= 10 {
+                theme_poll_counter = 0;
+                let sys_dark = crate::file_picker_android::is_system_dark_mode();
+                let g = win.global::<crate::GeneralSettings>();
+                if g.get_system_dark_theme() != sys_dark {
+                    g.set_system_dark_theme(sys_dark);
+                }
+                let effective_dark = g.get_use_dark_theme();
+                if effective_dark != last_applied_dark_theme {
+                    last_applied_dark_theme = effective_dark;
+                    crate::file_picker_android::apply_theme_to_system_bars(effective_dark);
+                }
+            }
+
             perm_poll_counter += 1;
             if perm_poll_counter >= 40 {
                 perm_poll_counter = 0;

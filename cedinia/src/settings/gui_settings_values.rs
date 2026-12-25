@@ -38,6 +38,13 @@ impl<T: Clone + Debug> StringComboBoxItem<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinFileSize {
     None,
     OneKb,
@@ -96,6 +103,7 @@ pub struct HashAlgOption {
 }
 
 pub struct StringComboBoxItems {
+    pub theme_mode: Vec<StringComboBoxItem<ThemeMode>>,
     pub min_file_size: Vec<StringComboBoxItem<MinFileSize>>,
     pub max_file_size: Vec<StringComboBoxItem<MaxFileSize>>,
     pub duplicates_check_method: Vec<StringComboBoxItem<CheckingMethod>>,
@@ -119,6 +127,24 @@ impl Default for StringComboBoxItems {
 
 impl StringComboBoxItems {
     pub fn new() -> Self {
+        let theme_mode = Self::convert_i18n(&[
+            (
+                "system",
+                ThemeMode::System,
+                DisplaySpec::Translatable("settings_theme_system"),
+            ),
+            (
+                "light",
+                ThemeMode::Light,
+                DisplaySpec::Translatable("settings_theme_light"),
+            ),
+            (
+                "dark",
+                ThemeMode::Dark,
+                DisplaySpec::Translatable("settings_theme_dark"),
+            ),
+        ]);
+
         let min_file_size = Self::convert_i18n(&[
             (
                 "none",
@@ -365,6 +391,7 @@ impl StringComboBoxItems {
         ]);
 
         Self {
+            theme_mode,
             min_file_size,
             max_file_size,
             duplicates_check_method,
@@ -575,6 +602,7 @@ mod tests {
     #[test]
     fn all_combo_boxes_have_at_least_one_entry() {
         let items = StringComboBoxItems::new();
+        assert!(!items.theme_mode.is_empty());
         assert!(!items.min_file_size.is_empty());
         assert!(!items.max_file_size.is_empty());
         assert!(!items.duplicates_check_method.is_empty());

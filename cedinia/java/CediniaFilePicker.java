@@ -11,6 +11,7 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -175,10 +176,19 @@ public class CediniaFilePicker {
     }
 
     /**
-     * Match the system bar icon colour to Cedinia's own theme. The app theme is
-     * independent of the system dark/light setting, so dark icons must be requested
-     * whenever the app is light - otherwise light icons stay invisible on a light
-     * status bar (and vice-versa).
+     * Returns true when the Android system UI is currently in night (dark) mode.
+     */
+    public static boolean isSystemDarkMode(Activity activity) {
+        int nightModeFlags = activity.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
+        return nightModeFlags == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * Match the system bar icon colour to Cedinia's resolved theme (either following
+     * the system night mode or forced light/dark from Settings). Dark icons must be
+     * requested whenever the app is light - otherwise light icons stay invisible on
+     * a light status bar (and vice-versa).
      */
     public static void applyThemeToSystemBars(final Activity activity, final boolean darkTheme) {
         activity.runOnUiThread(new Runnable() {

@@ -38,6 +38,9 @@ fn default_max_file_size() -> String {
 fn default_language() -> String {
     "auto".to_string()
 }
+fn default_theme_mode() -> String {
+    "system".to_string()
+}
 fn default_hash_alg() -> String {
     "phash".to_string()
 }
@@ -86,6 +89,8 @@ pub struct CediniaSettings {
     pub allowed_extensions: String,
     #[serde(default)]
     pub excluded_extensions: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
     #[serde(default = "ttrue")]
     pub use_dark_theme: bool,
 
@@ -328,7 +333,12 @@ pub fn apply_settings_to_gui(win: &MainWindow, s: &CediniaSettings) {
         .set_allowed_extensions(s.allowed_extensions.clone().into());
     win.global::<GeneralSettings>()
         .set_excluded_extensions(s.excluded_extensions.clone().into());
-    win.global::<GeneralSettings>().set_use_dark_theme(s.use_dark_theme);
+    let theme_mode_idx = StringComboBoxItems::idx_from_config_name(&s.theme_mode, &items.theme_mode);
+    win.global::<GeneralSettings>()
+        .set_theme_mode_idx(theme_mode_idx as i32);
+    #[cfg(target_os = "android")]
+    win.global::<GeneralSettings>()
+        .set_system_dark_theme(crate::file_picker_android::is_system_dark_mode());
 
     let cm_idx = StringComboBoxItems::idx_from_config_name(&s.duplicates_check_method, &items.duplicates_check_method);
     win.global::<DuplicateSettings>().set_check_method(cm_idx as i32);
@@ -459,6 +469,11 @@ pub fn collect_settings_from_gui(win: &MainWindow) -> CediniaSettings {
         excluded_items: g.get_excluded_items().to_string(),
         allowed_extensions: g.get_allowed_extensions().to_string(),
         excluded_extensions: g.get_excluded_extensions().to_string(),
+        theme_mode: StringComboBoxItems::config_name_from_idx(
+            &items.theme_mode,
+            g.get_theme_mode_idx(),
+            "system",
+        ),
         use_dark_theme: g.get_use_dark_theme(),
         duplicates_check_method: StringComboBoxItems::config_name_from_idx(
             &items.duplicates_check_method,
