@@ -52,8 +52,6 @@ blake3 = "1.8"
 crc32fast = "1.5"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
-tempfile = "3.27"
-
 # Video Duplicates
 similario_core = "0.2.1"
 
@@ -111,6 +109,7 @@ rustc_version = "0.4"
 glibc_musl_version = "0.1.0"
 
 [dev-dependencies]
+tempfile = "3.27"
 criterion =  { version = "0.8", default-features = false, features = [] }
 rand = "0.10.3"
 

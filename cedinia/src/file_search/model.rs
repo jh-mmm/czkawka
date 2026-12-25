@@ -194,6 +194,7 @@ mod tests {
                 size: u64::from(index + 1),
                 modified: 0,
                 removed: false,
+                repeated_hardlink: false,
             })
             .collect();
         let model = FileSearchModel::default();
