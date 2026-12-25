@@ -381,6 +381,7 @@ fn run_app_inner(
                     continue;
                 }
                 processed += 1;
+                let is_loaded_thumb = matches!(tr.data, ThumbnailData::Loaded(..));
                 let img = match tr.data {
                     ThumbnailData::Loaded(rgba, w, h) => rgba_to_slint_image(&rgba, w, h),
                     ThumbnailData::Placeholder => placeholder.get_or_init(make_placeholder_image).clone(),
@@ -418,8 +419,21 @@ fn run_app_inner(
                         if let Some(mut citem) = cmp_images.row_data(ci)
                             && citem.path.as_str() == tr.path
                         {
-                            citem.thumbnail = img;
+                            citem.thumbnail = img.clone();
                             cmp_images.set_row_data(ci, citem);
+                            if is_loaded_thumb && !state.get_compare_loading() {
+                                let ci_i32 = ci as i32;
+                                if ci_i32 == state.get_compare_left_idx()
+                                    && state.get_compare_left_image().size().width == 0
+                                {
+                                    state.set_compare_left_image(img.clone());
+                                }
+                                if ci_i32 == state.get_compare_right_idx()
+                                    && state.get_compare_right_image().size().width == 0
+                                {
+                                    state.set_compare_right_image(img.clone());
+                                }
+                            }
                             break;
                         }
                     }

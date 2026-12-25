@@ -1,4 +1,5 @@
 import { Fonts } from "../globals/fonts.slint";
+import { Icons } from "../globals/icons.slint";
 import { CediniaColors } from "../globals/colors.slint";
 import { AppState } from "../globals/app_state.slint";
 import { Translations } from "../globals/translations.slint";
@@ -242,6 +243,15 @@ export component ImageCompareOverlay inherits Rectangle {
                         image-fit: ImageFit.contain;
                     }
 
+                    if !AppState.compare_loading && AppState.compare_left_image.width == 0 : Image {
+                        width: 40px;
+                        height: 40px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: Icons.warning;
+                        colorize: CediniaColors.text_disabled;
+                    }
+
                     if root.zoom_level > 1.0 : TouchArea {
                         pointer-event(e) => {
                             if (e.kind == PointerEventKind.down) {
@@ -338,6 +348,15 @@ export component ImageCompareOverlay inherits Rectangle {
                         y: (parent.height - self.height) / 2 + root.pan_y;
                         source: AppState.compare_right_image;
                         image-fit: ImageFit.contain;
+                    }
+
+                    if !AppState.compare_loading && AppState.compare_right_image.width == 0 : Image {
+                        width: 40px;
+                        height: 40px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: Icons.warning;
+                        colorize: CediniaColors.text_disabled;
                     }
 
                     if root.zoom_level > 1.0 : TouchArea {

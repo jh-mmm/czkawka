@@ -78,17 +78,22 @@ fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
     imagia::read_file(path, MAXIMUM_IMAGE_FILE_SIZE).map_err(|e| e.to_string())
 }
 
-fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String> {
+fn decode_bytes_with_mode(bytes: &[u8], path: &Path, strict: bool, partial: bool) -> Result<Image, String> {
     let mut decode = Decode::new(bytes)
         .limits(decode_limits())
         .threads(1)
         .orient(true)
         .raw_preview(true)
-        .strict(strict);
+        .strict(strict)
+        .partial(partial);
     if let Some(format) = format_of(bytes, path) {
         decode = decode.format(format);
     }
     decode.run().map_err(|e| e.to_string())
+}
+
+fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String> {
+    decode_bytes_with_mode(bytes, path, strict, false)
 }
 
 fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
@@ -106,26 +111,42 @@ fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn fit_loaded_image(image: Image, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    let original_width = image.width();
+    let original_height = image.height();
+    let image = if let Some(opts) = opts {
+        image
+            .resize_to_fit(opts.max_width, opts.max_height, Filter::Lanczos3)
+            .map_err(|e| e.to_string())?
+    } else {
+        image
+    };
+    Ok(LoadedImage {
+        image,
+        original_width,
+        original_height,
+    })
+}
+
 fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
     if let Some(opts) = opts {
         check_file_size(path)?;
-        let thumbnail = imagia::thumbnail_file(path, opts.max_width, opts.max_height).map_err(|e| e.to_string())?;
-        check_image_size(&thumbnail.image, path)?;
-        return Ok(LoadedImage {
-            image: thumbnail.image,
-            original_width: thumbnail.original_width,
-            original_height: thumbnail.original_height,
-        });
+        let fast_result = panic::catch_unwind(|| imagia::thumbnail_file(path, opts.max_width, opts.max_height));
+        if let Ok(Ok(thumbnail)) = fast_result
+            && check_image_size(&thumbnail.image, path).is_ok()
+        {
+            return Ok(LoadedImage {
+                image: thumbnail.image,
+                original_width: thumbnail.original_width,
+                original_height: thumbnail.original_height,
+            });
+        }
     }
 
     let bytes = read_image_file(path)?;
     let image = decode_bytes(&bytes, Path::new(path), false)?;
     check_image_size(&image, path)?;
-    Ok(LoadedImage {
-        original_width: image.width(),
-        original_height: image.height(),
-        image,
-    })
+    fit_loaded_image(image, opts)
 }
 
 pub fn load_image_from_path(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
@@ -137,6 +158,28 @@ pub fn load_image_from_path(path: &str, opts: Option<ImgResizeOptions>) -> Resul
             error!("{message}");
             Err(message)
         })
+}
+
+/// Like [`load_image_from_path`], but falls back to lenient partial decoding for
+/// preview/comparison display when a file is slightly truncated or damaged.
+pub fn load_image_from_path_lenient(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    let primary_err = match load_image_from_path(path, opts) {
+        Ok(loaded) => return Ok(loaded),
+        Err(e) => e,
+    };
+
+    panic::catch_unwind(|| {
+        let bytes = read_image_file(path)?;
+        let image = decode_bytes_with_mode(&bytes, Path::new(path), false, true)?;
+        check_image_size(&image, path)?;
+        fit_loaded_image(image, opts)
+    })
+    .unwrap_or_else(|_| {
+        let message = create_crash_message("imagia", path, IMAGIA_ISSUES_URL);
+        error!("{message}");
+        Err(message)
+    })
+    .map_err(|_| primary_err)
 }
 
 /// Fails on everything the decoders normally tolerate (cut data, bad checksums, trailing garbage).
@@ -308,8 +351,28 @@ mod tests {
     }
 
     #[test]
+    fn test_lenient_load_recovers_truncated_jpeg() {
+        let mut bytes = std::fs::read(TEST_NORMAL_IMAGE).unwrap();
+        bytes.truncate(bytes.len() * 3 / 4);
+        let dir = tempfile::TempDir::new().unwrap();
+        let truncated = dir.path().join("truncated_lenient.jpg");
+        std::fs::write(&truncated, bytes).unwrap();
+        let loaded = load_image_from_path_lenient(
+            &truncated.to_string_lossy(),
+            Some(ImgResizeOptions {
+                max_width: 64,
+                max_height: 64,
+            }),
+        )
+        .unwrap();
+        assert!(loaded.image.width() > 0 && loaded.image.width() <= 64);
+        assert!(loaded.image.height() > 0 && loaded.image.height() <= 64);
+    }
+
+    #[test]
     fn test_error_handling() {
         load_image_from_path("nonexistent.jpg", None).unwrap_err();
+        load_image_from_path_lenient("nonexistent.jpg", None).unwrap_err();
         check_image_decodes_strictly("nonexistent.jpg").unwrap_err();
     }
 }

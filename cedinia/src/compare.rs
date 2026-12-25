@@ -8,7 +8,7 @@ use std::{
 };
 
 use czkawka_core::{
-    common::image::{ImgResizeOptions, load_image_from_path},
+    common::image::{ImgResizeOptions, load_image_from_path_lenient},
     re_exported::{ColorType, Image, ResizeFilter},
 };
 use log::error;
@@ -86,7 +86,10 @@ struct RawPixels {
 
 impl RawPixels {
     fn into_slint_image(self) -> slint::Image {
-        if self.width == 0 {
+        let expected_len = (self.width as usize)
+            .saturating_mul(self.height as usize)
+            .saturating_mul(4);
+        if self.width == 0 || self.height == 0 || self.data.len() != expected_len {
             return slint::Image::default();
         }
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&self.data, self.width, self.height);
@@ -94,12 +97,21 @@ impl RawPixels {
     }
 }
 
+fn fallback_thumbnail_for_idx(state: &AppState, compare_idx: i32) -> slint::Image {
+    usize::try_from(compare_idx)
+        .ok()
+        .and_then(|idx| state.get_compare_images().row_data(idx))
+        .map(|row| row.thumbnail)
+        .filter(|img| img.size().width > 0 && img.size().height > 0)
+        .unwrap_or_default()
+}
+
 fn load_raw_image(path: &str, max_w: u32, max_h: u32) -> Option<RawPixels> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;
     }
-    match load_image_from_path(
+    match load_image_from_path_lenient(
         path,
         Some(ImgResizeOptions {
             max_width: max_w,
@@ -108,11 +120,16 @@ fn load_raw_image(path: &str, max_w: u32, max_h: u32) -> Option<RawPixels> {
     ) {
         Ok(result) => {
             let (width, height) = (result.image.width(), result.image.height());
-            Some(RawPixels {
-                data: result.image.into_rgba8(),
-                width,
-                height,
-            })
+            let data = result.image.into_rgba8();
+            let expected_len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+            if width == 0 || height == 0 || data.len() != expected_len {
+                error!(
+                    "compare: invalid decoded buffer for \"{path}\" ({width}x{height}, {} bytes)",
+                    data.len()
+                );
+                return None;
+            }
+            Some(RawPixels { data, width, height })
         }
         Err(e) => {
             error!("compare: failed to load \"{path}\": {e}");
@@ -368,7 +385,13 @@ fn wire_compare_set_left(app: &MainWindow) {
             return;
         };
         let path = row.path.to_string();
+        let thumb_fallback = if row.thumbnail.size().width > 0 && row.thumbnail.size().height > 0 {
+            row.thumbnail
+        } else {
+            slint::Image::default()
+        };
         state.set_compare_left_idx(compare_idx);
+        state.set_compare_left_image(thumb_fallback);
         state.set_compare_diff_image(slint::Image::default());
 
         let (gen_counter, gen_val) = next_set_left_gen();
@@ -382,7 +405,10 @@ fn wire_compare_set_left(app: &MainWindow) {
                 if gen_counter.load(Ordering::Relaxed) == gen_val
                     && let Some(raw) = raw
                 {
-                    app.global::<AppState>().set_compare_left_image(raw.into_slint_image());
+                    let img = raw.into_slint_image();
+                    if img.size().width > 0 {
+                        app.global::<AppState>().set_compare_left_image(img);
+                    }
                 }
             });
         });
@@ -407,7 +433,13 @@ fn wire_compare_set_right(app: &MainWindow) {
             return;
         };
         let path = row.path.to_string();
+        let thumb_fallback = if row.thumbnail.size().width > 0 && row.thumbnail.size().height > 0 {
+            row.thumbnail
+        } else {
+            slint::Image::default()
+        };
         state.set_compare_right_idx(compare_idx);
+        state.set_compare_right_image(thumb_fallback);
         state.set_compare_diff_image(slint::Image::default());
 
         let (gen_counter, gen_val) = next_set_right_gen();
@@ -421,7 +453,10 @@ fn wire_compare_set_right(app: &MainWindow) {
                 if gen_counter.load(Ordering::Relaxed) == gen_val
                     && let Some(raw) = raw
                 {
-                    app.global::<AppState>().set_compare_right_image(raw.into_slint_image());
+                    let img = raw.into_slint_image();
+                    if img.size().width > 0 {
+                        app.global::<AppState>().set_compare_right_image(img);
+                    }
                 }
             });
         });
@@ -648,11 +683,17 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     let right_path = compare_data
         .get(right_idx as usize)
         .map_or_default(|s| s.path.to_string());
-    let load_total = if left_path == right_path { 1 } else { 2 };
+    let same_path = left_path == right_path;
+    let load_total = if same_path { 1 } else { 2 };
 
     let _ = next_set_left_gen();
     let _ = next_set_right_gen();
     let _ = next_diff_gen();
+    // Advance OPEN_GEN before cancelling the previous token so a superseded
+    // loader thread exits immediately without triggering close_compare().
+    let (open_gen_counter, open_gen_val) = next_open_gen();
+    request_cancel();
+    let cancel = new_cancel_token();
 
     state.set_compare_current_group_idx(group_idx as i32);
     state.set_compare_total_groups(groups.row_count() as i32);
@@ -669,8 +710,6 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     state.set_compare_visible(true);
 
     // RawPixels (not slint::Image) crosses the thread boundary - slint::Image isn't Send.
-    let cancel = new_cancel_token();
-    let (open_gen_counter, open_gen_val) = next_open_gen();
     let weak = app.as_weak();
 
     thread::spawn(move || {
@@ -691,7 +730,7 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
             });
         }
 
-        let right_full = if left_path == right_path || cancel.load(Ordering::Relaxed) {
+        let right_full = if same_path || cancel.load(Ordering::Relaxed) {
             None
         } else {
             load_raw_image(&right_path, 1200, 900)
@@ -710,12 +749,20 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
                 return;
             }
             let state = app.global::<AppState>();
-            if let Some(raw) = left_full {
-                state.set_compare_left_image(raw.into_slint_image());
-            }
-            if let Some(raw) = right_full {
-                state.set_compare_right_image(raw.into_slint_image());
-            }
+            let left_img = left_full
+                .map(RawPixels::into_slint_image)
+                .filter(|img| img.size().width > 0)
+                .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, left_idx));
+            let right_img = if same_path {
+                left_img.clone()
+            } else {
+                right_full
+                    .map(RawPixels::into_slint_image)
+                    .filter(|img| img.size().width > 0)
+                    .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, right_idx))
+            };
+            state.set_compare_left_image(left_img);
+            state.set_compare_right_image(right_img);
             state.set_compare_loading_current(load_total);
             state.set_compare_loading(false);
             state.set_compare_cancelling(false);

@@ -21,7 +21,7 @@ indexmap = "2.14"
 directories-next = "2.0"
 
 # Needed by similar images
-image_hasher = { version = "4.0.1", default-features = false, features = ["unstable_imagia"] }
+image_hasher = { version = "4.0.2", default-features = false, features = ["unstable_imagia"] }
 hamming-bitwise-fast = "1.2"
 
 # Needed by same music
@@ -77,7 +77,7 @@ mime_guess = "2.0"
 infer = "0.22"
 
 # Image decoding, resizing and EXIF editing (pure Rust)
-imagia = { version = "0.3.0", default-features = false, features = ["common", "raw", "resize", "metadata"] }
+imagia = { version = "0.4.1", default-features = false, features = ["common", "raw", "resize", "metadata"] }
 
 dunce = "1.0.5"
 
