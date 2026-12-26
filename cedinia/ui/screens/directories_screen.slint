@@ -58,14 +58,13 @@ component DirRow {
     callback toggle_referenced();
     callback open_folder();
 
-    min-height: 58px;
+    height: max(58px, dir_row_hl.preferred-height);
 
     Rectangle {
         background: transparent;
 
-        HorizontalLayout {
+        dir_row_hl := HorizontalLayout {
             width: parent.width;
-            height: root.preferred-height;
             padding-left: 16px;
             padding-right: 10px;
             padding-top: 10px;
@@ -133,7 +132,7 @@ component DirRow {
                     icon_size: 12px;
                     text: Translations.path_edit_not_exists_text;
                     color: CediniaColors.warning;
-                    font-size: Fonts.micro;
+                    font_size: Fonts.micro;
                 }
                 if root.is_referenced : Text {
                     text: Translations.directories_referenced_tooltip_text;
@@ -184,21 +183,23 @@ component StatRow {
 
     HorizontalLayout {
         padding-left: 4px;
+        padding-right: 4px;
         spacing: 8px;
         Text {
             text: root.label;
             color: CediniaColors.text_secondary;
             font-size: Fonts.body_lg;
-            min-width: 160px;
-            horizontal-stretch: 0.0;
+            horizontal-stretch: 1.0;
             vertical-alignment: center;
+            overflow: elide;
         }
         Text {
             text: root.value;
             color: root.fg;
             font-size: Fonts.body_lg;
             font-weight: Fonts.semibold;
-            horizontal-stretch: 1.0;
+            horizontal-stretch: 0.0;
+            horizontal-alignment: TextHorizontalAlignment.right;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -356,159 +357,191 @@ export component DirectoriesScreen {
         }
     }
 
-    // Volumes popup (MIUIX floating bottom sheet)
+    // Volumes popup (MIUIX floating bottom sheet with scrim)
     if AppState.storage_volumes.length > 0 && !AppState.custom_paths_popup_visible : Rectangle {
-        x: 10px;
-        y: root.height - self.height - 76px;
-        width: max(0px, root.width - 20px);
-        height: min(vol_popup_layout.preferred-height, root.height - 88px);
-        background: CediniaColors.bg_dialog;
-        border-radius: 24px;
-        clip: true;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: CediniaColors.shadow_lg;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: CediniaColors.scrim;
 
-        vol_popup_layout := VerticalLayout {
-            spacing: 0px;
+        TouchArea {
+            clicked => { AppState.storage_volumes = []; }
+        }
 
-            PopupTitleBar {
-                icon: Icons.save;
-                title: Translations.directories_volume_header_text;
-                close => { AppState.storage_volumes = []; }
-            }
+        Rectangle {
+            x: 10px;
+            y: parent.height - self.height - 76px;
+            width: max(0px, parent.width - 20px);
+            height: min(vol_popup_layout.preferred-height, max(120px, parent.height - 88px));
+            background: CediniaColors.bg_dialog;
+            border-radius: 24px;
+            clip: true;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: CediniaColors.shadow_lg;
 
-            Divider { inset_left: 16px; inset_right: 16px; }
+            // Absorb taps inside sheet so they never pass through to the dismiss scrim.
+            TouchArea {}
 
-            Flickable {
-                vertical-stretch: 1.0;
-                content-height: max(vol_list.preferred-height, self.height);
+            vol_popup_layout := VerticalLayout {
+                spacing: 0px;
 
-                vol_list := VerticalLayout {
-                    spacing: 0px;
+                PopupTitleBar {
+                    icon: Icons.save;
+                    title: Translations.directories_volume_header_text;
+                    close => { AppState.storage_volumes = []; }
+                }
 
-                    for vol in AppState.storage_volumes : VerticalLayout {
+                Divider { inset_left: 16px; inset_right: 16px; }
+
+                Flickable {
+                    vertical-stretch: 1.0;
+                    content-height: max(vol_list.preferred-height, self.height);
+
+                    vol_list := VerticalLayout {
                         spacing: 0px;
 
-                        Rectangle {
-                            height: 66px;
-                            background: transparent;
+                        for vol in AppState.storage_volumes : VerticalLayout {
+                            spacing: 0px;
 
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 12px;
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                spacing: 8px;
+                            Rectangle {
+                                height: 66px;
+                                background: transparent;
 
-                                VerticalLayout {
-                                    alignment: LayoutAlignment.center;
-                                    horizontal-stretch: 0.0;
-                                    Rectangle {
-                                        width: 4px;
-                                        height: 36px;
-                                        border-radius: 2px;
-                                        vertical-stretch: 0.0;
-                                        background: vol.is_included ? CediniaColors.success
-                                                  : vol.is_excluded ? CediniaColors.danger
-                                                  : CediniaColors.text_disabled;
-                                    }
-                                }
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 12px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    spacing: 8px;
 
-                                VerticalLayout {
-                                    alignment: LayoutAlignment.center;
-                                    horizontal-stretch: 1.0;
-                                    spacing: 2px;
-                                    Text {
-                                        text: vol.label != "" ? vol.label : vol.path;
-                                        color: CediniaColors.text_primary;
-                                        font-size: Fonts.body_lg;
-                                        font-weight: Fonts.semibold;
-                                        overflow: elide;
-                                    }
-                                    Text {
-                                        text: vol.path;
-                                        color: CediniaColors.text_secondary;
-                                        font-size: Fonts.caption;
-                                        overflow: elide;
-                                    }
-                                }
-
-                                if !vol.is_excluded : VerticalLayout {
-                                    alignment: LayoutAlignment.center;
-                                    TouchButton {
-                                        label: vol.is_included ? Translations.directories_included_text : "+ " + Translations.directories_volume_add_text;
-                                        min_h: 32px;
-                                        radius: 16px;
-                                        bg: vol.is_included
-                                            ? CediniaColors.success.with-alpha(0.16)
-                                            : CediniaColors.success;
-                                        fg: vol.is_included ? CediniaColors.success : CediniaColors.fg_on_accent;
-                                        clicked => {
-                                            if (vol.is_included) {
-                                                AppState.remove_include_dir(vol.path);
-                                            } else {
-                                                AppState.add_include_dir(vol.path);
-                                            }
-                                            AppState.save_settings_now();
+                                    VerticalLayout {
+                                        alignment: LayoutAlignment.center;
+                                        horizontal-stretch: 0.0;
+                                        Rectangle {
+                                            width: 4px;
+                                            height: 36px;
+                                            border-radius: 2px;
+                                            vertical-stretch: 0.0;
+                                            background: vol.is_included ? CediniaColors.success
+                                                      : vol.is_excluded ? CediniaColors.danger
+                                                      : CediniaColors.text_disabled;
                                         }
                                     }
-                                }
 
-                                if !vol.is_included : VerticalLayout {
-                                    alignment: LayoutAlignment.center;
-                                    TouchButton {
-                                        label: vol.is_excluded ? Translations.directories_excluded_header_text : "- " + Translations.directories_exclude_header_text;
-                                        min_h: 32px;
-                                        radius: 16px;
-                                        bg: vol.is_excluded
-                                            ? CediniaColors.danger_muted
-                                            : CediniaColors.danger;
-                                        fg: vol.is_excluded ? CediniaColors.danger : CediniaColors.fg_on_danger;
-                                        clicked => {
-                                            if (vol.is_excluded) {
-                                                AppState.remove_exclude_dir(vol.path);
-                                            } else {
-                                                AppState.add_exclude_dir(vol.path);
+                                    VerticalLayout {
+                                        alignment: LayoutAlignment.center;
+                                        horizontal-stretch: 1.0;
+                                        spacing: 2px;
+                                        Text {
+                                            text: vol.label != "" ? vol.label : vol.path;
+                                            color: CediniaColors.text_primary;
+                                            font-size: Fonts.body_lg;
+                                            font-weight: Fonts.semibold;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: vol.path;
+                                            color: CediniaColors.text_secondary;
+                                            font-size: Fonts.caption;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    if !vol.is_excluded : VerticalLayout {
+                                        alignment: LayoutAlignment.center;
+                                        TouchButton {
+                                            label: vol.is_included ? Translations.directories_included_text : "+ " + Translations.directories_volume_add_text;
+                                            min_h: 32px;
+                                            radius: 16px;
+                                            bg: vol.is_included
+                                                ? CediniaColors.success.with-alpha(0.16)
+                                                : CediniaColors.success;
+                                            fg: vol.is_included ? CediniaColors.success : CediniaColors.fg_on_accent;
+                                            clicked => {
+                                                if (vol.is_included) {
+                                                    AppState.remove_include_dir(vol.path);
+                                                } else {
+                                                    AppState.add_include_dir(vol.path);
+                                                }
+                                                AppState.save_settings_now();
                                             }
-                                            AppState.save_settings_now();
+                                        }
+                                    }
+
+                                    if !vol.is_included : VerticalLayout {
+                                        alignment: LayoutAlignment.center;
+                                        TouchButton {
+                                            label: vol.is_excluded ? Translations.directories_excluded_header_text : "- " + Translations.directories_exclude_header_text;
+                                            min_h: 32px;
+                                            radius: 16px;
+                                            bg: vol.is_excluded
+                                                ? CediniaColors.danger_muted
+                                                : CediniaColors.danger;
+                                            fg: vol.is_excluded ? CediniaColors.danger : CediniaColors.fg_on_danger;
+                                            clicked => {
+                                                if (vol.is_excluded) {
+                                                    AppState.remove_exclude_dir(vol.path);
+                                                } else {
+                                                    AppState.add_exclude_dir(vol.path);
+                                                }
+                                                AppState.save_settings_now();
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Divider { inset_left: 16px; inset_right: 16px; }
+                            Divider { inset_left: 16px; inset_right: 16px; }
+                        }
                     }
                 }
             }
         }
     }
 
-    // Custom Paths popup (MIUIX floating bottom sheet)
+    // Custom Paths popup (MIUIX floating bottom sheet with scrim)
     if AppState.custom_paths_popup_visible : Rectangle {
-        x: 10px;
-        y: root.height - self.height - 76px;
-        width: max(0px, root.width - 20px);
-        height: min(cp_layout.preferred-height, root.height - 88px);
-        background: CediniaColors.bg_dialog;
-        border-radius: 24px;
-        clip: true;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: CediniaColors.shadow_lg;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: CediniaColors.scrim;
 
-        cp_layout := VerticalLayout {
-            spacing: 0px;
-
-            PopupTitleBar {
-                icon: Icons.folder;
-                title: Translations.directories_custom_paths_text;
-                close => {
-                    AppState.custom_paths_popup_visible = false;
-                    AppState.storage_volumes = [];
-                }
+        TouchArea {
+            clicked => {
+                AppState.custom_paths_popup_visible = false;
+                AppState.storage_volumes = [];
             }
+        }
+
+        Rectangle {
+            x: 10px;
+            y: parent.height - self.height - 76px;
+            width: max(0px, parent.width - 20px);
+            height: min(cp_layout.preferred-height, max(120px, parent.height - 88px));
+            background: CediniaColors.bg_dialog;
+            border-radius: 24px;
+            clip: true;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: CediniaColors.shadow_lg;
+
+            // Absorb taps inside sheet so they never pass through to the dismiss scrim.
+            TouchArea {}
+
+            cp_layout := VerticalLayout {
+                spacing: 0px;
+
+                PopupTitleBar {
+                    icon: Icons.folder;
+                    title: Translations.directories_custom_paths_text;
+                    close => {
+                        AppState.custom_paths_popup_visible = false;
+                        AppState.storage_volumes = [];
+                    }
+                }
 
             Divider { inset_left: 16px; inset_right: 16px; }
 
@@ -669,6 +702,7 @@ export component DirectoriesScreen {
                 }
             }
         }
+        }
     }
 
     // Path edit popup (MIUIX OverlayDialog)
@@ -691,6 +725,8 @@ export component DirectoriesScreen {
             drop-shadow-blur: 32px;
             drop-shadow-offset-y: 8px;
             drop-shadow-color: CediniaColors.shadow_lg;
+
+            TouchArea { }
 
             path_edit_layout := VerticalLayout {
                 padding: 22px;

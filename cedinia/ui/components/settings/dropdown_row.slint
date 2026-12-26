@@ -92,6 +92,7 @@ export component DropdownRow {
                 height: 44px;
                 border-radius: 12px;
                 property <bool>   _opt_moved:   false;
+                property <length> _opt_start_x: 0px;
                 property <length> _opt_start_y: 0px;
 
                 background: item_ta.pressed
@@ -106,13 +107,16 @@ export component DropdownRow {
                 item_ta := TouchArea {
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
+                            parent._opt_start_x = item_ta.mouse-x;
                             parent._opt_start_y = item_ta.mouse-y;
                             parent._opt_moved = false;
                         } else if (e.kind == PointerEventKind.move) {
-                            if (item_ta.mouse-y - parent._opt_start_y > 8px
-                                    || parent._opt_start_y - item_ta.mouse-y > 8px) {
+                            if (Math.abs(item_ta.mouse-x - parent._opt_start_x) > 8px
+                                    || Math.abs(item_ta.mouse-y - parent._opt_start_y) > 8px) {
                                 parent._opt_moved = true;
                             }
+                        } else if (e.kind == PointerEventKind.cancel) {
+                            parent._opt_moved = true;
                         }
                     }
                     clicked => {
@@ -138,6 +142,7 @@ export component DropdownRow {
                         font-weight: i == root.selected ? Fonts.semibold : Fonts.regular;
                         vertical-alignment: TextVerticalAlignment.center;
                         horizontal-stretch: 1;
+                        overflow: TextOverflow.elide;
                     }
 
                     if i == root.selected : Image {

@@ -94,23 +94,27 @@ pub(crate) fn wire_scan(
         let weak = window.as_weak();
         window.global::<AppState>().on_tool_changed(move |tool| {
             let win = weak.upgrade().expect("MainWindow dropped in on_tool_changed");
-
-            match tool {
-                ActiveTool::Home
-                | ActiveTool::DiskUsage
-                | ActiveTool::FileSearch
-                | ActiveTool::Directories
-                | ActiveTool::Settings => {
-                    win.global::<AppState>().set_selected_count(0);
-                }
-                _ => {
-                    let model = super::selection::get_model_for_tool(&win, tool);
-                    let count = count_checked(&model);
-                    win.global::<AppState>().set_selected_count(count);
-                    win.global::<AppState>().set_status_message(SharedString::default());
-                }
-            }
+            crate::navigation::on_tool_changed(&win, tool);
+            sync_tool_ui_state(&win, tool);
         });
+    }
+}
+
+pub(crate) fn sync_tool_ui_state(win: &MainWindow, tool: ActiveTool) {
+    match tool {
+        ActiveTool::Home
+        | ActiveTool::DiskUsage
+        | ActiveTool::FileSearch
+        | ActiveTool::Directories
+        | ActiveTool::Settings => {
+            win.global::<AppState>().set_selected_count(0);
+        }
+        _ => {
+            let model = super::selection::get_model_for_tool(win, tool);
+            let count = count_checked(&model);
+            win.global::<AppState>().set_selected_count(count);
+            win.global::<AppState>().set_status_message(SharedString::default());
+        }
     }
 }
 

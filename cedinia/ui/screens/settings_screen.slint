@@ -31,18 +31,18 @@ component SettingsCard inherits Rectangle {
 
 export component SettingsScreen {
 
-    if diag_confirm_action != DiagConfirm.None : ScrimDialog {
+    if AppState.diag_confirm_action != DiagConfirm.None : ScrimDialog {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
         z: 100;
         bordered: false;
-        dismissed => { diag_confirm_action = DiagConfirm.None; }
+        dismissed => { AppState.diag_confirm_action = DiagConfirm.None; }
 
         Text {
-            text: diag_confirm_action == DiagConfirm.Thumbnails
+            text: AppState.diag_confirm_action == DiagConfirm.Thumbnails
                 ? Translations.diag_confirm_clear_thumbnails_text
-                : diag_confirm_action == DiagConfirm.IgnoredGroups
+                : AppState.diag_confirm_action == DiagConfirm.IgnoredGroups
                     ? Translations.diag_confirm_clear_ignored_groups_text
                     : Translations.diag_confirm_clear_cache_text;
             color: CediniaColors.text_primary;
@@ -62,7 +62,7 @@ export component SettingsScreen {
                 radius: 14px;
                 bg: CediniaColors.bg_elevated;
                 fg: CediniaColors.text_primary;
-                clicked => { diag_confirm_action = DiagConfirm.None; }
+                clicked => { AppState.diag_confirm_action = DiagConfirm.None; }
             }
 
             TouchButton {
@@ -73,14 +73,14 @@ export component SettingsScreen {
                 bg: CediniaColors.danger;
                 fg: CediniaColors.fg_on_danger;
                 clicked => {
-                    if (diag_confirm_action == DiagConfirm.Thumbnails) {
+                    if (AppState.diag_confirm_action == DiagConfirm.Thumbnails) {
                         AppState.clear_thumbnails_cache();
-                    } else if (diag_confirm_action == DiagConfirm.IgnoredGroups) {
+                    } else if (AppState.diag_confirm_action == DiagConfirm.IgnoredGroups) {
                         AppState.clear_ignored_similar_groups();
                     } else {
                         AppState.clear_app_cache();
                     }
-                    diag_confirm_action = DiagConfirm.None;
+                    AppState.diag_confirm_action = DiagConfirm.None;
                 }
             }
         }
@@ -195,7 +195,6 @@ export component SettingsScreen {
     }
 
     property <SettingsTab> active_tab: SettingsTab.General;
-    property <DiagConfirm> diag_confirm_action: DiagConfirm.None;
 
     changed active_tab => {
         if (active_tab == SettingsTab.Diagnostics && !AppState.diag_refresh_running) {
@@ -508,7 +507,7 @@ export component SettingsScreen {
                                         enabled: SimilarImagesSettings.ignored_groups_count > 0;
                                         bg: CediniaColors.danger_muted;
                                         fg: CediniaColors.danger;
-                                        clicked => { root.diag_confirm_action = DiagConfirm.IgnoredGroups; }
+                                        clicked => { AppState.diag_confirm_action = DiagConfirm.IgnoredGroups; }
                                     }
                                 }
                             }
@@ -917,7 +916,7 @@ export component SettingsScreen {
                                     radius: 14px;
                                     bg: CediniaColors.danger_muted;
                                     fg: CediniaColors.danger;
-                                    clicked => { diag_confirm_action = DiagConfirm.Thumbnails; }
+                                    clicked => { AppState.diag_confirm_action = DiagConfirm.Thumbnails; }
                                 }
 
                                 TouchButton {
@@ -927,7 +926,7 @@ export component SettingsScreen {
                                     radius: 14px;
                                     bg: CediniaColors.danger_muted;
                                     fg: CediniaColors.danger;
-                                    clicked => { diag_confirm_action = DiagConfirm.Cache; }
+                                    clicked => { AppState.diag_confirm_action = DiagConfirm.Cache; }
                                 }
                             }
                         }
@@ -1028,6 +1027,9 @@ export component SettingsScreen {
             drop-shadow-offset-y: 8px;
             drop-shadow-color: CediniaColors.shadow_lg;
             clip: true;
+
+            // Absorb taps on dialog background/text so they never dismiss through the scrim.
+            TouchArea {}
 
             VerticalLayout {
                 spacing: 0px;

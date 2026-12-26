@@ -100,6 +100,7 @@ jobs:
             echo "::error::Unresolved libc++ (__ndk1) symbols found in libcedinia.so!"
             exit 1
           fi
+          bash misc/enable_predictive_back_apk.sh target/release/apk cedinia/android/keystore/release.keystore "$(cat keystore_pass)" "${TARGET_SDK_VERSION}"
           mv target/release/apk/cedinia.apk cedinia.apk
 
       - name: Build APK (debug)
@@ -107,6 +108,7 @@ jobs:
         run: |
           echo "VERS=debug" >> $GITHUB_ENV
           cargo apk build -p cedinia --lib --target aarch64-linux-android --features bundled_cjk_font
+          bash misc/enable_predictive_back_apk.sh target/debug/apk cedinia/android/keystore/debug.keystore "$(cat keystore_pass)" "${TARGET_SDK_VERSION}"
           mv target/debug/apk/cedinia.apk cedinia.apk
 
       # - name: Set up Gradle for AAB build

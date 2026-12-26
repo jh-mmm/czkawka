@@ -32,14 +32,6 @@ export component ResultsList {
     in property <bool>        has_resolution_select: false;
     in property <bool>        extra_as_line2: false;
 
-    property <SelectionSheet> menu_state: SelectionSheet.None;
-
-    // Context menu (long-press)
-    property <bool>   ctx_open_visible: false;
-    property <string> ctx_open_file:    "";
-    property <string> ctx_open_folder:  "";
-    property <string> ctx_item_name:    "";
-
 
     VerticalLayout {
         spacing: 0px;
@@ -127,7 +119,7 @@ export component ResultsList {
                             radius: 17px;
                             bg: CediniaColors.bg_elevated;
                             fg: CediniaColors.text_primary;
-                            clicked => { root.menu_state = SelectionSheet.Selection; }
+                            clicked => { AppState.results_menu_state = SelectionSheet.Selection; }
                         }
                     }
 
@@ -140,7 +132,7 @@ export component ResultsList {
                             radius: 17px;
                             bg: CediniaColors.bg_elevated;
                             fg: CediniaColors.text_secondary;
-                            clicked => { root.menu_state = SelectionSheet.Deselection; }
+                            clicked => { AppState.results_menu_state = SelectionSheet.Deselection; }
                         }
                     }
 
@@ -185,12 +177,12 @@ export component ResultsList {
                 open_parent => { if (!AppState.compare_visible) { AppState.open_parent_folder(entry.val_str[FileEntryIdx.path_idx]); } }
                 long_pressed => {
                     if (!AppState.compare_visible) {
-                        root.ctx_item_name   = entry.val_str[FileEntryIdx.name_idx];
-                        root.ctx_open_file   = entry.val_str[FileEntryIdx.path_idx] == ""
+                        AppState.results_ctx_name    = entry.val_str[FileEntryIdx.name_idx];
+                        AppState.results_ctx_file    = entry.val_str[FileEntryIdx.path_idx] == ""
                             ? entry.val_str[FileEntryIdx.name_idx]
                             : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx];
-                        root.ctx_open_folder = entry.val_str[FileEntryIdx.path_idx];
-                        root.ctx_open_visible = true;
+                        AppState.results_ctx_folder  = entry.val_str[FileEntryIdx.path_idx];
+                        AppState.results_ctx_visible = true;
                     }
                 }
             }
@@ -229,14 +221,14 @@ export component ResultsList {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
-        visible_ <=> root.ctx_open_visible;
-        item_name: root.ctx_item_name;
-        folder: root.ctx_open_folder;
-        file_path: root.ctx_open_file;
+        visible_ <=> AppState.results_ctx_visible;
+        item_name: AppState.results_ctx_name;
+        folder: AppState.results_ctx_folder;
+        file_path: AppState.results_ctx_file;
     }
 
 
-    if root.menu_state == SelectionSheet.Selection : SelectionMenuSheet {
+    if AppState.results_menu_state == SelectionSheet.Selection : SelectionMenuSheet {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
@@ -244,18 +236,18 @@ export component ResultsList {
         is_grouped: root.is_grouped;
         has_size_select: root.has_size_select;
         has_resolution_select: root.has_resolution_select;
-        closed => { root.menu_state = SelectionSheet.None; }
+        closed => { AppState.results_menu_state = SelectionSheet.None; }
     }
 
 
 
-    if root.menu_state == SelectionSheet.Deselection : DeselectionMenuSheet {
+    if AppState.results_menu_state == SelectionSheet.Deselection : DeselectionMenuSheet {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
         z: 50;
         is_grouped: root.is_grouped;
-        closed => { root.menu_state = SelectionSheet.None; }
+        closed => { AppState.results_menu_state = SelectionSheet.None; }
     }
 
 

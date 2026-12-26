@@ -434,6 +434,7 @@ fn run_app_inner(
     crate::ignored_similar_images::wire_ignore_similar_group(&window);
     crate::disk_usage::wire_disk_usage(&window);
     crate::file_search::wire_file_search(&window);
+    crate::navigation::wire_navigation(&window);
 
     let weak = window.as_weak();
     let thumb_rx = Rc::new(std::cell::RefCell::new(thumb_rx));

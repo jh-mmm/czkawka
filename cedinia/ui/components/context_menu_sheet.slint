@@ -29,6 +29,9 @@ export component ContextMenuSheet inherits Rectangle {
         drop-shadow-color: CediniaColors.shadow_lg;
         clip: true;
 
+        // Absorb taps on dialog whitespace/text so they never pass through to the dismiss scrim.
+        TouchArea {}
+
         vl := VerticalLayout {
             padding: 20px;
             spacing: 10px;

@@ -157,6 +157,7 @@ android_build:
     trap 'sed -i "s|$PASS|TO_REPLACE_KEYSTORE_PASSWORD|g" cedinia/Cargo.toml' EXIT
 
     cargo apk build -p cedinia --lib
+    bash misc/enable_predictive_back_apk.sh target/debug/apk {{keystore_dir}}/debug.keystore "$PASS" 35
 
 [group('android')]
 android_build_release:
@@ -167,6 +168,7 @@ android_build_release:
     trap 'sed -i "s|$PASS|TO_REPLACE_KEYSTORE_PASSWORD|g" cedinia/Cargo.toml' EXIT
 
     cargo apk build -p cedinia --lib --release
+    bash misc/enable_predictive_back_apk.sh target/release/apk {{keystore_dir}}/release.keystore "$PASS" 35
 
 [group('android')]
 android_install:

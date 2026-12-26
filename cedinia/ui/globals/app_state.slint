@@ -1,4 +1,4 @@
-import { ActiveTool, CollectTestResult, CompareImageData, ConfirmPopupAction, ProgressData, ScanState, VolumeEntry } from "common.slint";
+import { ActiveTool, CollectTestResult, CompareImageData, ConfirmPopupAction, DiagConfirm, ProgressData, ScanState, SelectionSheet, VolumeEntry } from "common.slint";
 
 export global GeneralSettings {
     in-out property <bool>   use_cache:                   true;
@@ -307,4 +307,19 @@ export global AppState {
     callback ignore_similar_group_by_flat_idx(int); // header flat_idx in similar_images_model
     callback undo_ignore_similar_group();
     callback clear_ignored_similar_groups();
+
+    // Screen-local modal state lifted to AppState so Back / Predictive Back can dismiss them
+    in-out property <DiagConfirm>    diag_confirm_action: DiagConfirm.None;
+    in-out property <SelectionSheet> results_menu_state:  SelectionSheet.None;
+    in-out property <bool>           results_ctx_visible: false;
+    in-out property <string>         results_ctx_file:    "";
+    in-out property <string>         results_ctx_folder:  "";
+    in-out property <string>         results_ctx_name:    "";
+
+    // Back navigation & Android 14+ predictive back gesture state
+    in-out property <bool>  back_gesture_active:   false;
+    in-out property <float> back_gesture_progress: 0.0; // 0.0..1.0
+    in-out property <int>   back_gesture_edge:     0;   // 0 = left edge, 1 = right edge
+    callback handle_back_key() -> bool;
+    callback navigate_back();
 }

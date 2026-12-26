@@ -62,6 +62,7 @@ fn compile_android_java() {
 
     let java_files = [
         "java/CediniaActivity.java",
+        "java/CediniaBackHelper.java",
         "java/CediniaFilePicker.java",
         "java/CediniaPickerFragment.java",
     ];

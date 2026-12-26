@@ -25,60 +25,181 @@ component GroupThumbTrigger inherits Rectangle {
     changed first_item_path => { AppState.gallery_request_group_thumbs(root.group_idx); }
 }
 
-component GroupIgnoreBtn inherits Rectangle {
-    in property <int> group_idx;
+component GroupActionBtn inherits Rectangle {
+    in property <int>    group_idx;
+    in property <string> label;
+    in property <color>  bg_normal;
+    in property <color>  bg_hover;
+    in property <color>  bg_pressed;
+    in property <color>  fg;
+    in property <int>    label_weight: Fonts.semibold;
+    in property <bool>   v_flinging: false;
+
+    callback clicked();
+    callback vertical_drag_start(int);
+    callback vertical_drag_delta(length);
+    callback vertical_drag_end(float);
+    callback vertical_drag_cancel();
+    callback vertical_scroll_wheel();
+
+    property <bool>     _pointer_down:   false;
+    property <bool>     _dragging:       false;
+    property <bool>     _moved_out:      false;
+    property <bool>     _suppress_tap:   false;
+    property <length>   _press_win_x:    0px;
+    property <length>   _press_win_y:    0px;
+    property <length>   _prev_win_y:     0px;
+    property <length>   _cur_win_x:      0px;
+    property <length>   _cur_win_y:      0px;
+    property <length>   _dx:             0px;
+    property <length>   _dy:             0px;
+    property <length>   _step:           0px;
+    property <float>    _vy:             0.0;
+    property <length>   _acc_dy:         0px;
+    property <duration> _vel_tick:       0ms;
+    property <duration> _last_move_tick: 0ms;
+    property <duration> _now_tick:       0ms;
+    property <float>    _dt_ms:          0.0;
+
+    function record_v_vel(step: length, now: duration) {
+        root._acc_dy += step;
+        if (Math.abs(step) > 0.5px) {
+            root._last_move_tick = now;
+        }
+        root._dt_ms = (now - root._vel_tick) / 1ms;
+        if (root._dt_ms >= 4.0) {
+            root._vy = root._vy * 0.35 + ((root._acc_dy / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+            root._acc_dy = 0px;
+            root._vel_tick = now;
+        }
+    }
 
     height: max(36px, lbl.preferred-height + 16px);
     width: lbl.preferred-width + 30px;
     border-radius: self.height / 2;
-    background: ta.pressed
-        ? CediniaColors.divider
+    background: (root._pointer_down && !root._dragging && !root._moved_out)
+        ? root.bg_pressed
         : ta.has-hover
-            ? CediniaColors.bg_elevated.darker(0.04)
-            : CediniaColors.bg_elevated;
+            ? root.bg_hover
+            : root.bg_normal;
     animate background { duration: 80ms; }
 
     ta := TouchArea {
         enabled: !AppState.compare_visible;
-        clicked => { AppState.ignore_similar_group(root.group_idx); }
+
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root._suppress_tap = root.v_flinging;
+                root.vertical_drag_start(root.group_idx);
+
+                root._now_tick = animation-tick();
+                root._pointer_down = true;
+                root._dragging = false;
+                root._moved_out = false;
+                root._press_win_x = self.absolute-position.x + self.mouse-x;
+                root._press_win_y = self.absolute-position.y + self.mouse-y;
+                root._prev_win_y = root._press_win_y;
+                root._vy = 0.0;
+                root._acc_dy = 0px;
+                root._vel_tick = root._now_tick;
+                root._last_move_tick = root._now_tick;
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (root._pointer_down) {
+                    root._now_tick = animation-tick();
+                    if (root._dragging) {
+                        root._dt_ms = (root._now_tick - root._vel_tick) / 1ms;
+                        if (root._acc_dy != 0px && root._dt_ms >= 2.0) {
+                            root._vy = root._vy * 0.35 + ((root._acc_dy / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+                        }
+                        if ((root._now_tick - root._last_move_tick) < 80ms && Math.abs(root._vy) > 120.0) {
+                            root.vertical_drag_end(Math.clamp(root._vy, -5500.0, 5500.0));
+                        } else {
+                            root.vertical_drag_cancel();
+                        }
+                    } else {
+                        root.vertical_drag_cancel();
+                        if (!root._suppress_tap && !root._moved_out) {
+                            root.clicked();
+                        }
+                    }
+                }
+                root._pointer_down = false;
+                root._dragging = false;
+                root._moved_out = false;
+            } else if (e.kind == PointerEventKind.cancel) {
+                root._pointer_down = false;
+                root._dragging = false;
+                root._moved_out = false;
+                root.vertical_drag_cancel();
+            }
+        }
+
+        moved => {
+            if (!root._pointer_down) {
+                return;
+            }
+            root._now_tick = animation-tick();
+            root._cur_win_x = self.absolute-position.x + self.mouse-x;
+            root._cur_win_y = self.absolute-position.y + self.mouse-y;
+
+            if (!root._dragging) {
+                root._dx = root._cur_win_x - root._press_win_x;
+                root._dy = root._cur_win_y - root._press_win_y;
+                if (Math.abs(root._dy) > 6px) {
+                    root._dragging = true;
+                    root._step = root._dy > 0px ? root._dy - 6px : root._dy + 6px;
+                    root.vertical_drag_delta(root._step);
+                    root.record_v_vel(root._dy, root._now_tick);
+                    root._prev_win_y = root._cur_win_y;
+                } else if (Math.abs(root._dx) > 8px) {
+                    root._moved_out = true;
+                }
+            } else {
+                root._step = root._cur_win_y - root._prev_win_y;
+                root._prev_win_y = root._cur_win_y;
+                if (root._step != 0px) {
+                    root.vertical_drag_delta(root._step);
+                    root.record_v_vel(root._step, root._now_tick);
+                }
+            }
+        }
+
+        scroll-event(e) => {
+            if (e.delta-y != 0px) {
+                root.vertical_scroll_wheel();
+            }
+            return EventResult.reject;
+        }
     }
 
     lbl := Text {
-        text: Translations.ignore_label_text;
-        color: CediniaColors.text_secondary;
+        text: root.label;
+        color: root.fg;
         font-size: Fonts.body;
-        font-weight: Fonts.semibold;
+        font-weight: root.label_weight;
         horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment:   TextVerticalAlignment.center;
     }
 }
 
-component GroupCompareBtn inherits Rectangle {
-    in property <int> group_idx;
+component GroupIgnoreBtn inherits GroupActionBtn {
+    label:        Translations.ignore_label_text;
+    bg_normal:    CediniaColors.bg_elevated;
+    bg_hover:     CediniaColors.bg_elevated.darker(0.04);
+    bg_pressed:   CediniaColors.divider;
+    fg:           CediniaColors.text_secondary;
+    label_weight: Fonts.semibold;
+    clicked => { AppState.ignore_similar_group(root.group_idx); }
+}
 
-    height: max(36px, lbl.preferred-height + 16px);
-    width: lbl.preferred-width + 30px;
-    border-radius: self.height / 2;
-    background: ta.pressed
-        ? CediniaColors.accent.darker(0.1)
-        : ta.has-hover
-            ? CediniaColors.accent.brighter(0.08)
-            : CediniaColors.accent;
-    animate background { duration: 80ms; }
-
-    ta := TouchArea {
-        enabled: !AppState.compare_visible;
-        clicked => { AppState.compare_open(root.group_idx); }
-    }
-
-    lbl := Text {
-        text: Translations.compare_label_text;
-        color: CediniaColors.fg_on_accent;
-        font-size: Fonts.body;
-        font-weight: Fonts.bold;
-        horizontal-alignment: TextHorizontalAlignment.center;
-        vertical-alignment:   TextVerticalAlignment.center;
-    }
+component GroupCompareBtn inherits GroupActionBtn {
+    label:        Translations.compare_label_text;
+    bg_normal:    CediniaColors.accent;
+    bg_hover:     CediniaColors.accent.brighter(0.08);
+    bg_pressed:   CediniaColors.accent.darker(0.1);
+    fg:           CediniaColors.fg_on_accent;
+    label_weight: Fonts.bold;
+    clicked => { AppState.compare_open(root.group_idx); }
 }
 
 component GalleryImageCell {
@@ -161,58 +282,46 @@ component GalleryImageCell {
             }
         }
 
-        Rectangle {
-            clip: true;
-            // 36 px fits two full lines of CJK text at 12 px without clipping descenders.
-            height: min(name_text.preferred-height, 36px);
-            name_text := Text {
-                y: 0px;
-                width: parent.width;
-                text: root.img_name;
-                font-size: Fonts.caption;
-                font-weight: Fonts.semibold;
-                color: root.checked ? CediniaColors.accent_light : CediniaColors.text_primary;
-                wrap: word-wrap;
-                vertical-alignment: TextVerticalAlignment.top;
-                horizontal-alignment: TextHorizontalAlignment.center;
-            }
+        // Constrain Text directly with overflow: elide so multi-line filenames ellipsize cleanly
+        // at 2 lines instead of horizontally slicing the top of a 3rd line.
+        Text {
+            height: min(self.preferred-height, 34px);
+            text: root.img_name;
+            font-size: Fonts.caption;
+            font-weight: Fonts.semibold;
+            color: root.checked ? CediniaColors.accent_light : CediniaColors.text_primary;
+            wrap: TextWrap.word-wrap;
+            overflow: TextOverflow.elide;
+            vertical-alignment: TextVerticalAlignment.top;
+            horizontal-alignment: TextHorizontalAlignment.center;
         }
         // Size/similarity and path grouped cleanly without stretched gaps.
         VerticalLayout {
             spacing: 2px;
             alignment: LayoutAlignment.start;
 
-            Rectangle {
-                clip: true;
-                height: min(meta_text.preferred-height, 28px);
-                meta_text := Text {
-                    y: 0px;
-                    width: parent.width;
-                    text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
-                        ? root.img_size + " · " + root.img_val_str[4]
-                        : root.img_size;
-                    font-size: Fonts.micro;
-                    color: CediniaColors.text_secondary;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                    vertical-alignment: TextVerticalAlignment.top;
-                    wrap: word-wrap;
-                }
+            Text {
+                height: min(self.preferred-height, 30px);
+                text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
+                    ? root.img_size + " · " + root.img_val_str[4]
+                    : root.img_size;
+                font-size: Fonts.micro;
+                color: CediniaColors.text_secondary;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.top;
+                wrap: TextWrap.word-wrap;
+                overflow: TextOverflow.elide;
             }
-            if root.img_val_str.length > 1 && root.img_val_str[1] != "" : Rectangle {
-                clip: true;
-                // Cap at 2 lines (≈ 28 px at 10 px font).
-                height: min(path_text.preferred-height, 28px);
-                path_text := Text {
-                    y: 0px;
-                    width: parent.width;
-                    text: root.img_val_str[1];
-                    font-size: Fonts.micro;
-                    color: CediniaColors.text_disabled;
-                    wrap: word-wrap;
-                    // top: always show the beginning of the path, never the middle.
-                    vertical-alignment: TextVerticalAlignment.top;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                }
+            if root.img_val_str.length > 1 && root.img_val_str[1] != "" : Text {
+                height: min(self.preferred-height, 30px);
+                text: root.img_val_str[1];
+                font-size: Fonts.micro;
+                color: CediniaColors.text_disabled;
+                wrap: TextWrap.word-wrap;
+                overflow: TextOverflow.elide;
+                // top: always show the beginning of the path, never the middle.
+                vertical-alignment: TextVerticalAlignment.top;
+                horizontal-alignment: TextHorizontalAlignment.center;
             }
         }
     }
@@ -232,7 +341,7 @@ component GalleryImageStrip inherits Rectangle {
     callback cell_long_pressed(string, string, string);
 
     clip: true;
-    height: 250px;
+    height: 258px;
     background: transparent;
 
     property <[int]> _item_slots: [0, 1, 2, 3, 4, 5, 6, 7];
@@ -684,20 +793,12 @@ component GalleryToggleBar {
 export component SimilarImagesGallery {
     in property <[SimilarGroupCard]> groups: [];
 
-    property <SelectionSheet> menu_state: SelectionSheet.None;
-
-    // Context menu state
-    property <bool>   ctx_open_visible: false;
-    property <string> ctx_open_file:    "";
-    property <string> ctx_open_folder:  "";
-    property <string> ctx_item_name:    "";
-
 
     VerticalLayout {
         spacing: 0px;
 
         if groups.length > 0 : GalleryToggleBar {
-            menu_state <=> root.menu_state;
+            menu_state <=> AppState.results_menu_state;
         }
 
         if groups.length == 0 : Rectangle {
@@ -735,7 +836,7 @@ export component SimilarImagesGallery {
             background: transparent;
 
             property <[int]>  _group_slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-            property <length> row_stride: 324px;
+            property <length> row_stride: 332px;
             property <length> v_min_y: min(0px, gallery_scroll.height - gallery_scroll.content-height);
             property <int>    active_drag_group_idx: -1;
 
@@ -980,15 +1081,51 @@ export component SimilarImagesGallery {
                                 }
 
                                 ignore_btn := GroupIgnoreBtn {
-                                    group_idx: slot_card.group_idx;
+                                    group_idx:  slot_card.group_idx;
+                                    v_flinging: v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
                                     x: compare_btn.x - self.width - 8px;
                                     y: (parent.height - self.height) / 2;
+                                    vertical_drag_start(gi) => {
+                                        gallery_container.stop_v_fling();
+                                        gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
+                                        gallery_container.active_drag_group_idx = gi;
+                                    }
+                                    vertical_drag_delta(dy) => {
+                                        gallery_container.apply_v_delta(dy);
+                                    }
+                                    vertical_drag_end(vy) => {
+                                        gallery_container.start_v_fling(vy);
+                                    }
+                                    vertical_drag_cancel => {
+                                        gallery_container.active_drag_group_idx = -1;
+                                    }
+                                    vertical_scroll_wheel => {
+                                        gallery_container.stop_v_fling();
+                                    }
                                 }
 
                                 compare_btn := GroupCompareBtn {
-                                    group_idx: slot_card.group_idx;
+                                    group_idx:  slot_card.group_idx;
+                                    v_flinging: v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
                                     x: parent.width - self.width - 2px;
                                     y: (parent.height - self.height) / 2;
+                                    vertical_drag_start(gi) => {
+                                        gallery_container.stop_v_fling();
+                                        gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
+                                        gallery_container.active_drag_group_idx = gi;
+                                    }
+                                    vertical_drag_delta(dy) => {
+                                        gallery_container.apply_v_delta(dy);
+                                    }
+                                    vertical_drag_end(vy) => {
+                                        gallery_container.start_v_fling(vy);
+                                    }
+                                    vertical_drag_cancel => {
+                                        gallery_container.active_drag_group_idx = -1;
+                                    }
+                                    vertical_scroll_wheel => {
+                                        gallery_container.stop_v_fling();
+                                    }
                                 }
                             }
 
@@ -1015,10 +1152,10 @@ export component SimilarImagesGallery {
                                     gallery_container.stop_v_fling();
                                 }
                                 cell_long_pressed(f, d, n) => {
-                                    root.ctx_open_file   = f;
-                                    root.ctx_open_folder = d;
-                                    root.ctx_item_name   = n;
-                                    root.ctx_open_visible = true;
+                                    AppState.results_ctx_file    = f;
+                                    AppState.results_ctx_folder  = d;
+                                    AppState.results_ctx_name    = n;
+                                    AppState.results_ctx_visible = true;
                                 }
                             }
                         }
@@ -1034,28 +1171,28 @@ export component SimilarImagesGallery {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
-        visible_ <=> root.ctx_open_visible;
-        item_name: root.ctx_item_name;
-        folder: root.ctx_open_folder;
-        file_path: root.ctx_open_file;
+        visible_ <=> AppState.results_ctx_visible;
+        item_name: AppState.results_ctx_name;
+        folder: AppState.results_ctx_folder;
+        file_path: AppState.results_ctx_file;
     }
 
 
-    if root.menu_state == SelectionSheet.Selection : SelectionMenuSheet {
+    if AppState.results_menu_state == SelectionSheet.Selection : SelectionMenuSheet {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
         z: 50;
-        closed => { root.menu_state = SelectionSheet.None; }
+        closed => { AppState.results_menu_state = SelectionSheet.None; }
     }
 
 
-    if root.menu_state == SelectionSheet.Deselection : DeselectionMenuSheet {
+    if AppState.results_menu_state == SelectionSheet.Deselection : DeselectionMenuSheet {
         x: 0; y: 0;
         width: root.width;
         height: root.height;
         z: 50;
-        closed => { root.menu_state = SelectionSheet.None; }
+        closed => { AppState.results_menu_state = SelectionSheet.None; }
     }
 
 

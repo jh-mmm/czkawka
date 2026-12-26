@@ -564,11 +564,35 @@ public class CediniaFilePicker {
         }
     }
 
-    // native callback registered by Rust via register_native_methods
+    // predictive back navigation helpers
+
+    /** Register the API 33/34+ predictive back callback on the host Activity. */
+    public static void setupBackHandler(final Activity activity) {
+        CediniaBackHelper.setup(activity);
+    }
+
+    /** Move the task to the background instead of destroying the Activity. */
+    public static void moveTaskToBackground(final Activity activity) {
+        CediniaBackHelper.moveTaskToBackground(activity);
+    }
+
+    // native callbacks registered by Rust via register_native_methods
 
     /**
      * Called after the user picks a directory (either SAF or dialog).
      * Rust registers the native implementation at startup.
      */
     public static native void onDirectoryPicked(String path, boolean isInclude);
+
+    /** Called when an Android 14+ predictive back gesture starts (0 = left, 1 = right). */
+    public static native void onBackGestureStarted(int swipeEdge);
+
+    /** Called continuously as the user drags a predictive back gesture (progress in [0, 1]). */
+    public static native void onBackGestureProgressed(float progress, int swipeEdge);
+
+    /** Called when the user cancels a predictive back gesture without committing. */
+    public static native void onBackGestureCancelled();
+
+    /** Called when the user commits a back gesture or presses the back button (API 33+). */
+    public static native void onBackGestureInvoked();
 }

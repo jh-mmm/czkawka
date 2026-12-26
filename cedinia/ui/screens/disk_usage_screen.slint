@@ -6,6 +6,7 @@ import { AppState } from "../globals/app_state.slint";
 import { DiskUsageRow, DiskUsageState } from "../globals/disk_usage_state.slint";
 import { Translations } from "../globals/translations.slint";
 import { EmptyState } from "../components/empty_state.slint";
+import { PermissionWarningCard } from "../components/permission_warning_card.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
@@ -143,9 +144,11 @@ component Breadcrumb {
 
         Flickable {
             content-width: segments.preferred-width;
+            content-height: self.height;
             interactive: segments.preferred-width > self.width;
 
             segments := HorizontalLayout {
+                height: parent.height;
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 4px;
@@ -242,17 +245,24 @@ export component DiskUsageScreen {
             vertical-stretch: 1.0;
             background: CediniaColors.bg_primary;
 
-            EmptyState {
-                icon: Icons.chart;
-                icon_size: 56px;
-                message: AppState.scan_state == ScanState.Scanning
-                    ? Translations.scanning_text
-                    : AppState.scan_state == ScanState.Stopping
-                        ? Translations.stopping_text
-                        : AppState.scan_state == ScanState.Done
-                            ? Translations.no_results_text
-                            : Translations.press_start_text;
-                message_font_size: 15px;
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 12px;
+
+                EmptyState {
+                    icon: Icons.chart;
+                    icon_size: 56px;
+                    message: AppState.scan_state == ScanState.Scanning
+                        ? Translations.scanning_text
+                        : AppState.scan_state == ScanState.Stopping
+                            ? Translations.stopping_text
+                            : AppState.scan_state == ScanState.Done
+                                ? Translations.no_results_text
+                                : Translations.press_start_text;
+                    message_font_size: 15px;
+                }
+
+                if !AppState.storage_permission_granted : PermissionWarningCard {}
             }
         }
     }

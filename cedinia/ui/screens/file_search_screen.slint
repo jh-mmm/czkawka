@@ -6,8 +6,10 @@ import { AppState } from "../globals/app_state.slint";
 import { FileSearchRow, FileSearchState } from "../globals/file_search_state.slint";
 import { Translations } from "../globals/translations.slint";
 import { EmptyState } from "../components/empty_state.slint";
+import { PermissionWarningCard } from "../components/permission_warning_card.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
+import { CircleIconButton } from "../components/buttons/circle_icon_button.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -104,7 +106,11 @@ component FileSearchRowItem {
         @image-url("../../icons/krokiet_type_binary.svg"),
         @image-url("../../icons/krokiet_type_other.svg"),
     ];
-    property <bool> long_press_fired: false;
+    property <bool>   long_press_fired: false;
+    property <bool>   _moved:           false;
+    property <bool>   _lp_active:       false;
+    property <length> _lp_start_x:      0px;
+    property <length> _lp_start_y:      0px;
 
     height: 62px + root.bottom_spacer;
 
@@ -200,17 +206,36 @@ component FileSearchRowItem {
             TouchArea {
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
+                        root._lp_start_x = self.mouse-x;
+                        root._lp_start_y = self.mouse-y;
+                        root._moved = false;
                         root.long_press_fired = false;
+                        root._lp_active = true;
                         press_timer.running = true;
+                        press_timer.restart();
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        root._lp_active = false;
                         press_timer.running = false;
+                        if (event.kind == PointerEventKind.cancel) {
+                            root._moved = true;
+                        }
                     }
                 }
-                moved => { press_timer.running = false; }
+                moved => {
+                    if (Math.abs(self.mouse-x - root._lp_start_x) > 8px
+                            || Math.abs(self.mouse-y - root._lp_start_y) > 8px) {
+                        root._lp_active = false;
+                        press_timer.running = false;
+                        root._moved = true;
+                    }
+                }
                 clicked => {
-                    if (!root.long_press_fired) {
+                    if (root.long_press_fired) {
+                        root.long_press_fired = false;
+                    } else if (!root._moved) {
                         root.tapped();
                     }
+                    root._moved = false;
                 }
             }
         }
@@ -221,6 +246,8 @@ component FileSearchRowItem {
         running: false;
         triggered => {
             self.running = false;
+            if (!root._lp_active) { return; }
+            root._lp_active = false;
             root.long_press_fired = true;
             root.long_pressed();
         }
@@ -260,7 +287,7 @@ component SearchBar {
 
                 query_input := TextInput {
                     x: 14px;
-                    width: parent.width - 28px;
+                    width: parent.width - (FileSearchState.query != "" ? 46px : 28px);
                     height: parent.height;
                     text <=> FileSearchState.query;
                     color: CediniaColors.text_primary;
@@ -268,6 +295,20 @@ component SearchBar {
                     single-line: true;
                     vertical-alignment: TextVerticalAlignment.center;
                     edited => { FileSearchState.filter_changed(); }
+                }
+
+                if FileSearchState.query != "" : CircleIconButton {
+                    x: parent.width - self.width - 6px;
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon: Icons.close;
+                    icon_size: 13px;
+                    bg: CediniaColors.bg_elevated;
+                    tint: CediniaColors.text_secondary;
+                    clicked => {
+                        FileSearchState.query = "";
+                        FileSearchState.filter_changed();
+                    }
                 }
             }
 
@@ -291,9 +332,11 @@ component OptionsRow {
 
         Flickable {
             content-width: pills.preferred-width;
+            content-height: self.height;
             interactive: pills.preferred-width > self.width;
 
             pills := HorizontalLayout {
+                height: parent.height;
                 padding-left: 12px;
                 padding-right: 12px;
                 padding-top: 5px;
@@ -357,9 +400,11 @@ component ChipRow {
 
         Flickable {
             content-width: chips.preferred-width;
+            content-height: self.height;
             interactive: chips.preferred-width > self.width;
 
             chips := HorizontalLayout {
+                height: parent.height;
                 padding-left: 12px;
                 padding-right: 12px;
                 padding-top: 5px;
@@ -483,17 +528,24 @@ export component FileSearchScreen {
             vertical-stretch: 1.0;
             background: CediniaColors.bg_primary;
 
-            EmptyState {
-                icon: Icons.folder_open;
-                icon_size: 56px;
-                message: AppState.scan_state == ScanState.Scanning
-                    ? Translations.scanning_text
-                    : AppState.scan_state == ScanState.Stopping
-                        ? Translations.stopping_text
-                        : AppState.scan_state == ScanState.Done
-                            ? Translations.no_results_text
-                            : Translations.press_start_text;
-                message_font_size: 15px;
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 12px;
+
+                EmptyState {
+                    icon: Icons.folder_open;
+                    icon_size: 56px;
+                    message: AppState.scan_state == ScanState.Scanning
+                        ? Translations.scanning_text
+                        : AppState.scan_state == ScanState.Stopping
+                            ? Translations.stopping_text
+                            : AppState.scan_state == ScanState.Done
+                                ? Translations.no_results_text
+                                : Translations.press_start_text;
+                    message_font_size: 15px;
+                }
+
+                if !AppState.storage_permission_granted : PermissionWarningCard {}
             }
         }
     }

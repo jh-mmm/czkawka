@@ -18,8 +18,14 @@ android_bridge! {
         static fn release_wake_lock();
         static fn has_storage_permission() -> bool;
         static fn request_storage_permission();
+        static fn setup_back_handler();
+        static fn move_task_to_background();
 
         callback fn on_directory_picked(path: String, is_include: bool);
+        callback fn on_back_gesture_started(swipe_edge: i32);
+        callback fn on_back_gesture_progressed(progress: f32, swipe_edge: i32);
+        callback fn on_back_gesture_cancelled();
+        callback fn on_back_gesture_invoked();
     }
 }
 
@@ -30,6 +36,34 @@ pub fn init() {
         })
         .expect("invoke_from_event_loop failed in on_directory_picked");
     });
+
+    FilePicker::set_on_back_gesture_started(|swipe_edge| {
+        let _ = slint::invoke_from_event_loop(move || {
+            crate::navigation::on_back_started(swipe_edge);
+        });
+    });
+
+    FilePicker::set_on_back_gesture_progressed(|progress, swipe_edge| {
+        let _ = slint::invoke_from_event_loop(move || {
+            crate::navigation::on_back_progressed(progress, swipe_edge);
+        });
+    });
+
+    FilePicker::set_on_back_gesture_cancelled(|| {
+        let _ = slint::invoke_from_event_loop(crate::navigation::on_back_cancelled);
+    });
+
+    FilePicker::set_on_back_gesture_invoked(|| {
+        let _ = slint::invoke_from_event_loop(crate::navigation::on_back_invoked);
+    });
+}
+
+pub fn setup_back_handler() {
+    FilePicker::setup_back_handler().log_err("setup_back_handler");
+}
+
+pub fn move_task_to_background() {
+    FilePicker::move_task_to_background().log_err("move_task_to_background");
 }
 
 pub fn launch_pick_directory(is_include: bool, start_path: &str) {

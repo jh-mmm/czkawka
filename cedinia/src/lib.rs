@@ -14,6 +14,7 @@ mod file_search;
 mod ignored_similar_images;
 pub mod localizer_cedinia;
 mod model;
+mod navigation;
 mod notifications;
 mod scan_runner;
 mod scanners;
@@ -66,6 +67,10 @@ fn android_main(android_app: slint::android::AndroidApp) {
     log::info!("android_main: jni_high context ready");
     slint::android::init(android_app.clone()).expect("Failed to initialise Slint Android backend");
     log::info!("android_main: Slint backend initialised");
+    // Register predictive back AFTER slint::android::init() so our UI-thread registration
+    // runs after SlintAndroidJavaHelper.attachInputView() and takes LIFO precedence.
+    file_picker_android::setup_back_handler();
+    log::info!("android_main: predictive back handler registered");
     file_picker_android::setup_nav_bar();
     log::info!("android_main: nav bar pinned");
     let rect = android_app.content_rect();

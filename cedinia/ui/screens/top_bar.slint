@@ -1,7 +1,8 @@
+import { Icons } from "../globals/icons.slint";
 import { Fonts } from "../globals/fonts.slint";
 import { CediniaColors } from "../globals/colors.slint";
 import { AppState } from "../globals/app_state.slint";
-import { ScanState } from "../globals/common.slint";
+import { ActiveTool, ScanState } from "../globals/common.slint";
 
 export component TopAppBar {
     in property <string> title: "Cedinia";
@@ -20,7 +21,8 @@ export component TopAppBar {
             VerticalLayout {
                 alignment: LayoutAlignment.center;
                 horizontal-stretch: 0.0;
-                Rectangle {
+
+                if AppState.active_tool == ActiveTool.Home : Rectangle {
                     width: 40px;
                     height: 40px;
                     border-radius: 12px;
@@ -37,6 +39,34 @@ export component TopAppBar {
                         y: (parent.height - self.height) / 2;
                         horizontal-alignment: ImageHorizontalAlignment.center;
                         vertical-alignment: ImageVerticalAlignment.center;
+                    }
+                }
+
+                if AppState.active_tool != ActiveTool.Home : Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: back_ta.pressed
+                        ? CediniaColors.bg_elevated
+                        : back_ta.has-hover
+                            ? CediniaColors.bg_surface.darker(0.04)
+                            : CediniaColors.bg_surface;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-color: CediniaColors.shadow_sm;
+                    animate background { duration: 100ms; }
+
+                    back_ta := TouchArea {
+                        clicked => { AppState.navigate_back(); }
+                    }
+
+                    Image {
+                        source: Icons.arrow_left;
+                        colorize: CediniaColors.text_primary;
+                        width: 20px;
+                        height: 20px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
                     }
                 }
             }
@@ -63,11 +93,7 @@ export component TopAppBar {
                             height: 8px;
                             border-radius: 4px;
                             background: CediniaColors.accent;
-                            animate opacity {
-                                duration: 800ms;
-                                iteration-count: -1;
-                                easing: ease-in-out;
-                            }
+                            opacity: 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(mod(animation-tick() / 1ms, 1400) / 1400.0 * 360deg));
                         }
                     }
                 }
