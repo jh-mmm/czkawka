@@ -2,7 +2,7 @@ import { Icons } from "../globals/icons.slint";
 import { IconLabel } from "../components/icon_label.slint";
 import { Fonts } from "../globals/fonts.slint";
 import { CediniaColors } from "../globals/colors.slint";
-import { ScanState, SelectionSheet, SimilarGroupCard } from "../globals/common.slint";
+import { ScanState, SelectionSheet, SimilarGroupCard, SimilarImageItem } from "../globals/common.slint";
 import { AppState, SimilarImagesSettings } from "../globals/app_state.slint";
 import { StatusChip } from "../components/status_chip.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
@@ -14,7 +14,6 @@ import { ScrimDialog } from "../components/scrim_dialog.slint";
 import { SelectionMenuSheet } from "../components/selection_menu_sheet.slint";
 import { DeselectionMenuSheet } from "../components/deselection_menu_sheet.slint";
 import { Translations } from "../globals/translations.slint";
-import { ListView } from "std-widgets.slint";
 
 component GroupThumbTrigger inherits Rectangle {
     in property <int> group_idx;
@@ -82,116 +81,20 @@ component GroupCompareBtn inherits Rectangle {
 }
 
 component GalleryImageCell {
-    in property <image>  thumbnail;
-    in property <string> img_name;
-    in property <string> img_size;
+    in property <image>    thumbnail;
+    in property <string>   img_name;
+    in property <string>   img_size;
     in property <[string]> img_val_str: [];
-    in property <string> img_full_path: "";
-    in property <int>    group_idx;
-    in property <int>    item_idx;
-    in property <int>    flat_idx;
-    in property <bool>   checked: false;
-    in property <bool>   is_reference: false;
-
-    // Set to true when the horizontal or vertical SwipeGestureHandler claims
-    // the pointer gesture.  Once either SGR is swiping it stops forwarding
-    // pointer events to child elements, so the dead-zone check in pointer-event
-    // never fires again.  Watching this directly is the only reliable way to
-    // cancel the long-press timer during a gallery scroll.
-    in property <bool> any_sgr_swiping: false;
-
-    // Fired on long-press: (full_file_path, parent_folder_path, item_name)
-    callback cell_long_pressed(string, string, string);
-
-    // Suppresses the clicked event that fires right after the long-press timer.
-    property <bool> lp_fired: false;
-
-    // Explicit armed flag - set to true only while a genuine long-press is in
-    // progress.  Cleared imperatively by every cancellation path so that even
-    // if the timer callback runs just after a cancel/up/move event it will not
-    // open the popup.  This is more reliable than checking `ta.pressed` because
-    // Slint may not clear pressed before the timer callback runs.
-    property <bool> _lp_active: false;
-
-    // Stored press coordinates for the 30 px dead-zone check.
-    property <length> _lp_start_x: 0px;
-    property <length> _lp_start_y: 0px;
-
-    // Watch ta.pressed: the moment it goes false (up, cancel, gesture-steal)
-    // disarm the long-press even if the event callback hasn't run yet.
-    property <bool> _ta_pressed_watch: ta.pressed;
-    changed _ta_pressed_watch => {
-        if (!_ta_pressed_watch) {
-            root._lp_active = false;
-            cell_lp_timer.running = false;
-        }
-    }
-
-    // Cancel immediately when the horizontal SwipeGestureHandler takes over.
-    changed any_sgr_swiping => {
-        if (root.any_sgr_swiping) {
-            root._lp_active = false;
-            cell_lp_timer.running = false;
-        }
-    }
+    in property <bool>     checked: false;
+    in property <bool>     is_reference: false;
+    in property <bool>     is_pressed: false;
 
     width: 170px;
-
-    ta := TouchArea {
-        enabled: !AppState.compare_visible;
-        clicked => {
-            if (root.lp_fired) {
-                root.lp_fired = false;
-            } else if (!root.is_reference) {
-                AppState.toggle_gallery_item_checked(root.group_idx, root.item_idx, root.flat_idx);
-            }
-        }
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                root._lp_start_x = self.mouse-x;
-                root._lp_start_y = self.mouse-y;
-                root._lp_active  = true;
-                cell_lp_timer.running = true;
-                cell_lp_timer.restart();
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                root._lp_active = false;
-                cell_lp_timer.running = false;
-            }
-        }
-        // Fires while finger is held and moving - cancel on dead-zone breach.
-        moved => {
-            // Well - this rarely works, because faster cancel event is gathered
-            if (self.mouse-x - root._lp_start_x > 30px
-                    || root._lp_start_x - self.mouse-x > 30px
-                    || self.mouse-y - root._lp_start_y > 30px
-                    || root._lp_start_y - self.mouse-y > 30px) {
-                root._lp_active = false;
-                cell_lp_timer.running = false;
-            }
-        }
-    }
-
-    cell_lp_timer := Timer {
-        interval: 500ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root._lp_active) { return; }
-            root._lp_active = false;
-            root.lp_fired = true;
-            root.cell_long_pressed(
-                root.img_full_path,
-                root.img_val_str.length > 1 ? root.img_val_str[1] : "",
-                root.img_name
-            );
-        }
-    }
 
     VerticalLayout {
         padding: 4px;
         spacing: 4px;
         alignment: LayoutAlignment.start;
-
 
         Rectangle {
             height: 140px;
@@ -208,7 +111,7 @@ component GalleryImageCell {
 
             Rectangle {
                 border-radius: 14px;
-                background: ta.pressed ? CediniaColors.tile_press : transparent;
+                background: root.is_pressed ? CediniaColors.tile_press : transparent;
             }
 
             // Border drawn after the image so it is not covered by it.
@@ -262,6 +165,7 @@ component GalleryImageCell {
             // 36 px fits two full lines of Noto Sans SC at 12 px without clipping descenders.
             height: min(name_text.preferred-height, 36px);
             name_text := Text {
+                y: 0px;
                 width: parent.width;
                 text: root.img_name;
                 font-size: Fonts.caption;
@@ -281,6 +185,7 @@ component GalleryImageCell {
                 clip: true;
                 height: min(meta_text.preferred-height, 28px);
                 meta_text := Text {
+                    y: 0px;
                     width: parent.width;
                     text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
                         ? root.img_size + " · " + root.img_val_str[4]
@@ -297,6 +202,7 @@ component GalleryImageCell {
                 // Cap at 2 lines (≈ 28 px at 10 px font).
                 height: min(path_text.preferred-height, 28px);
                 path_text := Text {
+                    y: 0px;
                     width: parent.width;
                     text: root.img_val_str[1];
                     font-size: Fonts.micro;
@@ -307,6 +213,341 @@ component GalleryImageCell {
                     horizontal-alignment: TextHorizontalAlignment.center;
                 }
             }
+        }
+    }
+}
+
+component GalleryImageStrip inherits Rectangle {
+    in property <[SimilarImageItem]> items: [];
+    in property <int>                group_idx: 0;
+    in property <bool>               v_flinging: false;
+
+    callback vertical_drag_start(int);
+    callback vertical_drag_delta(length);
+    callback vertical_drag_end(float);
+    callback vertical_drag_cancel();
+    callback cell_long_pressed(string, string, string);
+
+    clip: true;
+    height: 250px;
+    background: transparent;
+
+    property <length> cell_w: root.items.length <= 2
+        ? max(120px, (root.width - 6px) / 2)
+        : max(136px, min(172px, (root.width - 12px) * 0.46));
+    property <length> cell_stride: root.cell_w + 6px;
+    property <length> content_w: root.items.length > 0
+        ? root.items.length * root.cell_w + (root.items.length - 1) * 6px
+        : 0px;
+    property <length> min_x: min(0px, root.width - root.content_w);
+    property <length> scroll_x: 0px;
+
+    property <length> _min_x_watch: root.min_x;
+    changed _min_x_watch => {
+        root.scroll_x = Math.clamp(root.scroll_x, root.min_x, 0px);
+    }
+
+    // Gesture state: 0 = undecided, 1 = horizontal, 2 = vertical, 3 = cancelled (no-op horizontal)
+    property <bool>     _pointer_down: false;
+    property <int>      _drag_axis: 0;
+    property <int>      _pressed_idx: -1;
+    property <bool>     _lp_fired: false;
+    property <bool>     _suppress_tap: false;
+    property <length>   _press_win_x: 0px;
+    property <length>   _press_win_y: 0px;
+    property <length>   _prev_win_x: 0px;
+    property <length>   _prev_win_y: 0px;
+    property <length>   _cur_win_x: 0px;
+    property <length>   _cur_win_y: 0px;
+    property <length>   _dx: 0px;
+    property <length>   _dy: 0px;
+    property <length>   _step: 0px;
+
+    // Velocity tracking (px/s)
+    property <float>    _vx: 0.0;
+    property <float>    _vy: 0.0;
+    property <length>   _acc_dx: 0px;
+    property <length>   _acc_dy: 0px;
+    property <duration> _vel_tick: 0ms;
+    property <duration> _last_move_tick: 0ms;
+    property <duration> _now_tick: 0ms;
+    property <float>    _dt_ms: 0.0;
+
+    // Horizontal inertial fling state
+    property <float>    _h_fling_v: 0.0;
+    property <duration> _h_fling_tick: 0ms;
+    property <float>    _fling_dt_s: 0.0;
+    property <float>    _fling_factor: 0.0;
+    property <length>   _fling_next_x: 0px;
+
+    pure function hit_test_item(local_x: length) -> int {
+        if (root.items.length <= 0 || root.cell_stride <= 0px) {
+            return -1;
+        }
+        return (local_x - root.scroll_x) < 0px
+            ? -1
+            : (Math.floor((local_x - root.scroll_x) / root.cell_stride) >= root.items.length
+                ? -1
+                : ((local_x - root.scroll_x) - Math.floor((local_x - root.scroll_x) / root.cell_stride) * root.cell_stride <= root.cell_w
+                    ? Math.floor((local_x - root.scroll_x) / root.cell_stride)
+                    : -1));
+    }
+
+    function record_h_vel(step: length, now: duration) {
+        root._acc_dx += step;
+        if (Math.abs(step) > 0.5px) {
+            root._last_move_tick = now;
+        }
+        root._dt_ms = (now - root._vel_tick) / 1ms;
+        if (root._dt_ms >= 4.0) {
+            root._vx = root._vx * 0.35 + ((root._acc_dx / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+            root._acc_dx = 0px;
+            root._vel_tick = now;
+        }
+    }
+
+    function record_v_vel(step: length, now: duration) {
+        root._acc_dy += step;
+        if (Math.abs(step) > 0.5px) {
+            root._last_move_tick = now;
+        }
+        root._dt_ms = (now - root._vel_tick) / 1ms;
+        if (root._dt_ms >= 4.0) {
+            root._vy = root._vy * 0.35 + ((root._acc_dy / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+            root._acc_dy = 0px;
+            root._vel_tick = now;
+        }
+    }
+
+    h_fling_timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            root._now_tick = animation-tick();
+            root._fling_dt_s = Math.clamp((root._now_tick - root._h_fling_tick) / 1000ms, 0.004, 0.05);
+            root._h_fling_tick = root._now_tick;
+            root._fling_factor = Math.exp(-5.5 * root._fling_dt_s);
+            root._fling_next_x = Math.clamp(
+                root.scroll_x + (root._h_fling_v * (1.0 - root._fling_factor) / 5.5) * 1px,
+                root.min_x,
+                0px
+            );
+            root._h_fling_v = root._h_fling_v * root._fling_factor;
+            if (root._fling_next_x == root.scroll_x || Math.abs(root._h_fling_v) < 25.0) {
+                root.scroll_x = root._fling_next_x;
+                root._h_fling_v = 0.0;
+                self.running = false;
+            } else {
+                root.scroll_x = root._fling_next_x;
+            }
+        }
+    }
+
+    lp_timer := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root._pointer_down || root._drag_axis != 0 || root._pressed_idx < 0 || root._pressed_idx >= root.items.length) {
+                return;
+            }
+            root._lp_fired = true;
+            root.cell_long_pressed(
+                root.items[root._pressed_idx].full_path,
+                root.items[root._pressed_idx].val_str.length > 1 ? root.items[root._pressed_idx].val_str[1] : "",
+                root.items[root._pressed_idx].name
+            );
+            root._pressed_idx = -1;
+        }
+    }
+
+    hl := HorizontalLayout {
+        x: root.scroll_x;
+        y: 0px;
+        width: root.content_w;
+        height: root.height;
+        alignment: LayoutAlignment.start;
+        spacing: 6px;
+
+        for img[item_idx] in root.items : GalleryImageCell {
+            width:        root.cell_w;
+            height:       root.height;
+            thumbnail:    img.thumbnail;
+            img_name:     img.name;
+            img_size:     img.size;
+            img_val_str:  img.val_str;
+            checked:      img.checked;
+            is_reference: img.is_reference;
+            is_pressed:   root._pressed_idx == item_idx;
+        }
+    }
+
+    strip_ta := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        enabled: !AppState.compare_visible;
+
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root._suppress_tap = root.v_flinging || (h_fling_timer.running && Math.abs(root._h_fling_v) > 250.0);
+                h_fling_timer.running = false;
+                root._h_fling_v = 0.0;
+                root.vertical_drag_start(root.group_idx);
+
+                root._now_tick = animation-tick();
+                root._pointer_down = true;
+                root._drag_axis = 0;
+                root._lp_fired = false;
+                root._press_win_x = self.absolute-position.x + self.mouse-x;
+                root._press_win_y = self.absolute-position.y + self.mouse-y;
+                root._prev_win_x = root._press_win_x;
+                root._prev_win_y = root._press_win_y;
+                root._vx = 0.0;
+                root._vy = 0.0;
+                root._acc_dx = 0px;
+                root._acc_dy = 0px;
+                root._vel_tick = root._now_tick;
+                root._last_move_tick = root._now_tick;
+
+                root._pressed_idx = root._suppress_tap ? -1 : root.hit_test_item(self.mouse-x);
+                if (root._pressed_idx >= 0) {
+                    lp_timer.running = true;
+                    lp_timer.restart();
+                } else {
+                    lp_timer.running = false;
+                }
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                lp_timer.running = false;
+                if (root._pointer_down) {
+                    root._now_tick = animation-tick();
+                    if (root._drag_axis == 1) {
+                        root._dt_ms = (root._now_tick - root._vel_tick) / 1ms;
+                        if (root._acc_dx != 0px && root._dt_ms >= 2.0) {
+                            root._vx = root._vx * 0.35 + ((root._acc_dx / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+                        }
+                        if ((root._now_tick - root._last_move_tick) < 80ms && Math.abs(root._vx) > 120.0) {
+                            root._h_fling_v = Math.clamp(root._vx, -3500.0, 3500.0);
+                            root._h_fling_tick = root._now_tick;
+                            h_fling_timer.running = true;
+                        }
+                        root.vertical_drag_cancel();
+                    } else if (root._drag_axis == 2) {
+                        root._dt_ms = (root._now_tick - root._vel_tick) / 1ms;
+                        if (root._acc_dy != 0px && root._dt_ms >= 2.0) {
+                            root._vy = root._vy * 0.35 + ((root._acc_dy / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
+                        }
+                        if ((root._now_tick - root._last_move_tick) < 80ms && Math.abs(root._vy) > 120.0) {
+                            root.vertical_drag_end(Math.clamp(root._vy, -5500.0, 5500.0));
+                        } else {
+                            root.vertical_drag_cancel();
+                        }
+                    } else {
+                        root.vertical_drag_cancel();
+                        if (root._drag_axis == 0
+                            && !root._lp_fired
+                            && !root._suppress_tap
+                            && root._pressed_idx >= 0
+                            && root._pressed_idx < root.items.length
+                            && !root.items[root._pressed_idx].is_reference) {
+                            AppState.toggle_gallery_item_checked(
+                                root.group_idx,
+                                root._pressed_idx,
+                                root.items[root._pressed_idx].flat_idx
+                            );
+                        }
+                    }
+                }
+                root._pointer_down = false;
+                root._drag_axis = 0;
+                root._pressed_idx = -1;
+            } else if (e.kind == PointerEventKind.cancel) {
+                lp_timer.running = false;
+                root._pointer_down = false;
+                root._drag_axis = 0;
+                root._pressed_idx = -1;
+                root.vertical_drag_cancel();
+            }
+        }
+
+        moved => {
+            if (!root._pointer_down) {
+                return;
+            }
+            root._now_tick = animation-tick();
+            root._cur_win_x = self.absolute-position.x + self.mouse-x;
+            root._cur_win_y = self.absolute-position.y + self.mouse-y;
+
+            if (root._drag_axis == 0) {
+                root._dx = root._cur_win_x - root._press_win_x;
+                root._dy = root._cur_win_y - root._press_win_y;
+                if (Math.abs(root._dx) > 6px || Math.abs(root._dy) > 6px) {
+                    lp_timer.running = false;
+                    root._pressed_idx = -1;
+                    if (Math.abs(root._dx) >= Math.abs(root._dy)) {
+                        if (root.min_x < 0px) {
+                            root._drag_axis = 1;
+                            // Subtract the 6 px activation slop so motion starts smoothly without jumping.
+                            root._step = root._dx > 0px ? root._dx - 6px : root._dx + 6px;
+                            root.scroll_x = Math.clamp(root.scroll_x + root._step, root.min_x, 0px);
+                            root.record_h_vel(root._dx, root._now_tick);
+                        } else if (Math.abs(root._dy) > 6px) {
+                            root._drag_axis = 2;
+                            root._step = root._dy > 0px ? root._dy - 6px : root._dy + 6px;
+                            root.vertical_drag_delta(root._step);
+                            root.record_v_vel(root._dy, root._now_tick);
+                        } else {
+                            // Row fits without horizontal scrolling: suppress accidental tap on release.
+                            root._drag_axis = 3;
+                        }
+                    } else {
+                        root._drag_axis = 2;
+                        root._step = root._dy > 0px ? root._dy - 6px : root._dy + 6px;
+                        root.vertical_drag_delta(root._step);
+                        root.record_v_vel(root._dy, root._now_tick);
+                    }
+                    root._prev_win_x = root._cur_win_x;
+                    root._prev_win_y = root._cur_win_y;
+                }
+            } else if (root._drag_axis == 1) {
+                root._step = root._cur_win_x - root._prev_win_x;
+                root._prev_win_x = root._cur_win_x;
+                root._prev_win_y = root._cur_win_y;
+                if (root._step != 0px) {
+                    root.scroll_x = Math.clamp(root.scroll_x + root._step, root.min_x, 0px);
+                    root.record_h_vel(root._step, root._now_tick);
+                }
+            } else if (root._drag_axis == 2) {
+                root._step = root._cur_win_y - root._prev_win_y;
+                root._prev_win_x = root._cur_win_x;
+                root._prev_win_y = root._cur_win_y;
+                if (root._step != 0px) {
+                    root.vertical_drag_delta(root._step);
+                    root.record_v_vel(root._step, root._now_tick);
+                }
+            } else if (root._drag_axis == 3) {
+                // Allow upgrading a horizontal drag on a non-scrollable row into vertical scroll if user pulls vertically.
+                root._dy = root._cur_win_y - root._press_win_y;
+                if (Math.abs(root._dy) > 8px) {
+                    root._drag_axis = 2;
+                    root._prev_win_x = root._cur_win_x;
+                    root._prev_win_y = root._cur_win_y;
+                    root._vel_tick = root._now_tick;
+                    root._acc_dy = 0px;
+                    root._vy = 0.0;
+                }
+            }
+        }
+
+        scroll-event(e) => {
+            if (root.min_x < 0px && Math.abs(e.delta-x) > Math.abs(e.delta-y) && e.delta-x != 0px) {
+                h_fling_timer.running = false;
+                root._h_fling_v = 0.0;
+                root.scroll_x = Math.clamp(root.scroll_x + e.delta-x, root.min_x, 0px);
+                return EventResult.accept;
+            }
+            return EventResult.reject;
         }
     }
 }
@@ -482,120 +723,277 @@ export component SimilarImagesGallery {
             }
         }
 
-        // Inline the scroller directly (like ResultsList does) so that
-        // vertical-stretch: 1.0 is applied to a real element in the layout,
-        // not wrapped inside an intermediate component.
-        if groups.length > 0 : gallery_scroll := ListView {
+        // Inline the scroller directly so vertical-stretch: 1.0 applies to a real layout child.
+        // Uses Flickable with `interactive: false` so touch presses are delivered at 0 ms (no
+        // 100 ms DelayForwarding freeze and no |dy| > 8 px mid-swipe hijacking from an outer
+        // Flickable/ListView), while mouse-wheel/touchpad scrolling still works natively.
+        if groups.length > 0 : gallery_container := Rectangle {
             vertical-stretch: 1.0;
-            vertical-scrollbar-policy: AppState.is_desktop ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
-            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            clip: true;
+            background: transparent;
 
-            for group[group_idx] in root.groups : Rectangle {
-                height: grp_card.preferred-height + 10px + (group_idx == root.groups.length - 1 ? 84px : 0px);
-                background: transparent;
+            property <length> row_stride: 324px;
+            property <length> v_min_y: min(0px, gallery_scroll.height - gallery_scroll.content-height);
+            property <int>    active_drag_group_idx: -1;
 
-                grp_card := Rectangle {
-                    x: 12px;
-                    y: 4px;
-                    width: max(0px, parent.width - 24px);
-                    height: grp_vl.preferred-height;
-                    border-radius: 18px;
-                    background: CediniaColors.bg_card;
-                    clip: true;
+            property <int> first_visible_idx: max(
+                0,
+                Math.floor(-gallery_scroll.content-y / self.row_stride) - 1
+            );
+            property <int> last_visible_idx: min(
+                max(0, root.groups.length - 1),
+                Math.ceil((-gallery_scroll.content-y + gallery_scroll.height) / self.row_stride) + 1
+            );
 
-                    grp_vl := VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 10px;
-                        spacing: 6px;
+            // Vertical inertial fling state
+            property <float>    _v_fling_v: 0.0;
+            property <duration> _v_fling_tick: 0ms;
+            property <duration> _v_now_tick: 0ms;
+            property <float>    _v_dt_s: 0.0;
+            property <float>    _v_factor: 0.0;
+            property <length>   _v_next_y: 0px;
 
-                        Rectangle {
-                            height: max(40px, compare_btn.height + 4px);
-                            background: transparent;
+            // Background vertical drag state (for card headers, margins, and gaps between cards)
+            property <bool>     _bg_down: false;
+            property <bool>     _bg_dragging: false;
+            property <length>   _bg_press_y: 0px;
+            property <length>   _bg_prev_y: 0px;
+            property <length>   _bg_dy: 0px;
+            property <length>   _bg_step: 0px;
+            property <float>    _bg_vy: 0.0;
+            property <length>   _bg_acc_dy: 0px;
+            property <duration> _bg_vel_tick: 0ms;
+            property <duration> _bg_last_move_tick: 0ms;
+            property <float>    _bg_dt_ms: 0.0;
 
-                            GroupThumbTrigger {
-                                group_idx: group_idx;
+            property <length> _v_min_y_watch: self.v_min_y;
+            changed _v_min_y_watch => {
+                gallery_scroll.content-y = Math.clamp(gallery_scroll.content-y, self.v_min_y, 0px);
+            }
+
+            function stop_v_fling() {
+                v_fling_timer.running = false;
+                self._v_fling_v = 0.0;
+            }
+
+            function start_v_fling(velocity: float) {
+                self.active_drag_group_idx = -1;
+                if (self.v_min_y < 0px && Math.abs(velocity) > 120.0) {
+                    self._v_fling_v = Math.clamp(velocity, -5500.0, 5500.0);
+                    self._v_fling_tick = animation-tick();
+                    v_fling_timer.running = true;
+                }
+            }
+
+            function apply_v_delta(delta: length) {
+                if (self.v_min_y < 0px) {
+                    gallery_scroll.content-y = Math.clamp(gallery_scroll.content-y + delta, self.v_min_y, 0px);
+                }
+            }
+
+            v_fling_timer := Timer {
+                interval: 16ms;
+                running: false;
+                triggered => {
+                    gallery_container._v_now_tick = animation-tick();
+                    gallery_container._v_dt_s = Math.clamp(
+                        (gallery_container._v_now_tick - gallery_container._v_fling_tick) / 1000ms,
+                        0.004,
+                        0.05
+                    );
+                    gallery_container._v_fling_tick = gallery_container._v_now_tick;
+                    gallery_container._v_factor = Math.exp(-3.2 * gallery_container._v_dt_s);
+                    gallery_container._v_next_y = Math.clamp(
+                        gallery_scroll.content-y + (gallery_container._v_fling_v * (1.0 - gallery_container._v_factor) / 3.2) * 1px,
+                        gallery_container.v_min_y,
+                        0px
+                    );
+                    gallery_container._v_fling_v = gallery_container._v_fling_v * gallery_container._v_factor;
+                    if (gallery_container._v_next_y == gallery_scroll.content-y || Math.abs(gallery_container._v_fling_v) < 25.0) {
+                        gallery_scroll.content-y = gallery_container._v_next_y;
+                        gallery_container._v_fling_v = 0.0;
+                        self.running = false;
+                    } else {
+                        gallery_scroll.content-y = gallery_container._v_next_y;
+                    }
+                }
+            }
+
+            // Sits behind `gallery_scroll` in a fixed coordinate frame to handle vertical
+            // drags started on card headers, margins, or gaps between cards.
+            bg_v_drag := TouchArea {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                enabled: !AppState.compare_visible;
+
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        gallery_container.stop_v_fling();
+                        gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
+                        gallery_container._v_now_tick = animation-tick();
+                        gallery_container._bg_down = true;
+                        gallery_container._bg_dragging = false;
+                        gallery_container._bg_press_y = self.mouse-y;
+                        gallery_container._bg_prev_y = self.mouse-y;
+                        gallery_container._bg_vy = 0.0;
+                        gallery_container._bg_acc_dy = 0px;
+                        gallery_container._bg_vel_tick = gallery_container._v_now_tick;
+                        gallery_container._bg_last_move_tick = gallery_container._v_now_tick;
+                    } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        if (gallery_container._bg_down && gallery_container._bg_dragging) {
+                            gallery_container._v_now_tick = animation-tick();
+                            gallery_container._bg_dt_ms = (gallery_container._v_now_tick - gallery_container._bg_vel_tick) / 1ms;
+                            if (gallery_container._bg_acc_dy != 0px && gallery_container._bg_dt_ms >= 2.0) {
+                                gallery_container._bg_vy = gallery_container._bg_vy * 0.35
+                                    + ((gallery_container._bg_acc_dy / 1px) / (min(60.0, gallery_container._bg_dt_ms) / 1000.0)) * 0.65;
                             }
-
-                            // Group label
-                            Text {
-                                x: 4px;
-                                y: 0px;
-                                height: parent.height;
-                                width: max(0px, ignore_btn.x - 12px);
-                                text: group.label;
-                                color: CediniaColors.text_primary;
-                                font-size: Fonts.body_lg;
-                                font-weight: Fonts.bold;
-                                vertical-alignment: TextVerticalAlignment.center;
-                                overflow: TextOverflow.elide;
-                            }
-
-                            ignore_btn := GroupIgnoreBtn {
-                                group_idx: group_idx;
-                                x: compare_btn.x - self.width - 8px;
-                                y: (parent.height - self.height) / 2;
-                            }
-
-                            compare_btn := GroupCompareBtn {
-                                group_idx: group_idx;
-                                x: parent.width - self.width - 2px;
-                                y: (parent.height - self.height) / 2;
+                            if ((gallery_container._v_now_tick - gallery_container._bg_last_move_tick) < 80ms) {
+                                gallery_container.start_v_fling(gallery_container._bg_vy);
                             }
                         }
+                        gallery_container._bg_down = false;
+                        gallery_container._bg_dragging = false;
+                    } else if (e.kind == PointerEventKind.cancel) {
+                        gallery_container._bg_down = false;
+                        gallery_container._bg_dragging = false;
+                    }
+                }
 
-                        sgr := SwipeGestureHandler {
-                            property <length> committed_x: 0px;
-                            property <length> min_offset: min(0px, sgr.width - hl.preferred-width);
-                            property <length> _sgr_width_watch: sgr.width;
-                            property <length> _hl_width_watch: hl.preferred-width;
-                            changed _sgr_width_watch => {
-                                self.committed_x = min(0px, max(self.min_offset, self.committed_x));
+                moved => {
+                    if (!gallery_container._bg_down) {
+                        return;
+                    }
+                    gallery_container._v_now_tick = animation-tick();
+                    if (!gallery_container._bg_dragging) {
+                        gallery_container._bg_dy = self.mouse-y - gallery_container._bg_press_y;
+                        if (Math.abs(gallery_container._bg_dy) > 6px) {
+                            gallery_container._bg_dragging = true;
+                            gallery_container._bg_step = gallery_container._bg_dy > 0px
+                                ? gallery_container._bg_dy - 6px
+                                : gallery_container._bg_dy + 6px;
+                            gallery_container.apply_v_delta(gallery_container._bg_step);
+                            gallery_container._bg_prev_y = self.mouse-y;
+                            gallery_container._bg_acc_dy += gallery_container._bg_dy;
+                            gallery_container._bg_last_move_tick = gallery_container._v_now_tick;
+                        }
+                    } else {
+                        gallery_container._bg_step = self.mouse-y - gallery_container._bg_prev_y;
+                        gallery_container._bg_prev_y = self.mouse-y;
+                        if (gallery_container._bg_step != 0px) {
+                            gallery_container.apply_v_delta(gallery_container._bg_step);
+                            gallery_container._bg_acc_dy += gallery_container._bg_step;
+                            if (Math.abs(gallery_container._bg_step) > 0.5px) {
+                                gallery_container._bg_last_move_tick = gallery_container._v_now_tick;
                             }
-                            changed _hl_width_watch => {
-                                self.committed_x = min(0px, max(self.min_offset, self.committed_x));
+                            gallery_container._bg_dt_ms = (gallery_container._v_now_tick - gallery_container._bg_vel_tick) / 1ms;
+                            if (gallery_container._bg_dt_ms >= 4.0) {
+                                gallery_container._bg_vy = gallery_container._bg_vy * 0.35
+                                    + ((gallery_container._bg_acc_dy / 1px) / (min(60.0, gallery_container._bg_dt_ms) / 1000.0)) * 0.65;
+                                gallery_container._bg_acc_dy = 0px;
+                                gallery_container._bg_vel_tick = gallery_container._v_now_tick;
                             }
-                            handle-swipe-left: true;
-                            handle-swipe-right: true;
-                            height: max(206px, hl.preferred-height);
-                            swiped => {
-                                self.committed_x = min(0px, max(self.min_offset, self.committed_x + self.current-position.x - self.pressed-position.x));
-                            }
+                        }
+                    }
+                }
+
+                scroll-event(e) => {
+                    return EventResult.reject;
+                }
+            }
+
+            gallery_scroll := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                interactive: false;
+                content-width: self.width;
+                content-height: max(self.height, root.groups.length * gallery_container.row_stride + 84px);
+
+                for group[group_idx] in root.groups : Rectangle {
+                    x: 0px;
+                    y: group_idx * gallery_container.row_stride;
+                    width: gallery_scroll.width;
+                    height: gallery_container.row_stride;
+                    background: transparent;
+
+                    if group_idx == gallery_container.active_drag_group_idx
+                        || (group_idx >= gallery_container.first_visible_idx && group_idx <= gallery_container.last_visible_idx) : grp_card := Rectangle {
+                        x: 12px;
+                        y: 4px;
+                        width: max(0px, parent.width - 24px);
+                        height: parent.height - 10px;
+                        border-radius: 18px;
+                        background: CediniaColors.bg_card;
+                        clip: true;
+
+                        grp_vl := VerticalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 10px;
+                            spacing: 6px;
+
                             Rectangle {
-                                clip: true;
-                                hl := HorizontalLayout {
-                                    property <length> live_offset: 0px;
-                                    x: min(0px, max(sgr.min_offset, sgr.committed_x + live_offset));
-                                    alignment: LayoutAlignment.start;
-                                    spacing: 6px;
-                                    states [
-                                        swiping when sgr.swiping : {
-                                            live_offset: sgr.current-position.x - sgr.pressed-position.x;
-                                        }
-                                    ]
-                                    for img[item_idx] in group.items : GalleryImageCell {
-                                        width: group.items.length <= 2
-                                            ? max(120px, (sgr.width - 6px) / 2)
-                                            : max(136px, min(172px, (sgr.width - 12px) * 0.46));
-                                        thumbnail:       img.thumbnail;
-                                        img_name:        img.name;
-                                        img_size:        img.size;
-                                        img_val_str:     img.val_str;
-                                        img_full_path:   img.full_path;
-                                        group_idx:       group_idx;
-                                        item_idx:        item_idx;
-                                        flat_idx:        img.flat_idx;
-                                        checked:         img.checked;
-                                        is_reference:    img.is_reference;
-                                        any_sgr_swiping: sgr.swiping;
-                                        cell_long_pressed(f, d, n) => {
-                                            root.ctx_open_file   = f;
-                                            root.ctx_open_folder = d;
-                                            root.ctx_item_name   = n;
-                                            root.ctx_open_visible = true;
-                                        }
-                                    }
+                                height: max(40px, compare_btn.height + 4px);
+                                background: transparent;
+
+                                GroupThumbTrigger {
+                                    group_idx: group_idx;
+                                }
+
+                                // Group label
+                                Text {
+                                    x: 4px;
+                                    y: 0px;
+                                    height: parent.height;
+                                    width: max(0px, ignore_btn.x - 12px);
+                                    text: group.label;
+                                    color: CediniaColors.text_primary;
+                                    font-size: Fonts.body_lg;
+                                    font-weight: Fonts.bold;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                    overflow: TextOverflow.elide;
+                                }
+
+                                ignore_btn := GroupIgnoreBtn {
+                                    group_idx: group_idx;
+                                    x: compare_btn.x - self.width - 8px;
+                                    y: (parent.height - self.height) / 2;
+                                }
+
+                                compare_btn := GroupCompareBtn {
+                                    group_idx: group_idx;
+                                    x: parent.width - self.width - 2px;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+
+                            GalleryImageStrip {
+                                items:      group.items;
+                                group_idx:  group_idx;
+                                v_flinging: v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
+                                vertical_drag_start(gi) => {
+                                    gallery_container.stop_v_fling();
+                                    gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
+                                    gallery_container.active_drag_group_idx = gi;
+                                }
+                                vertical_drag_delta(dy) => {
+                                    gallery_container.apply_v_delta(dy);
+                                }
+                                vertical_drag_end(vy) => {
+                                    gallery_container.start_v_fling(vy);
+                                }
+                                vertical_drag_cancel => {
+                                    gallery_container.active_drag_group_idx = -1;
+                                }
+                                cell_long_pressed(f, d, n) => {
+                                    root.ctx_open_file   = f;
+                                    root.ctx_open_folder = d;
+                                    root.ctx_item_name   = n;
+                                    root.ctx_open_visible = true;
                                 }
                             }
                         }
