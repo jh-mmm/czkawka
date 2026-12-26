@@ -6,33 +6,38 @@ import { TouchButton } from "buttons/touch_button.slint";
 
 export component PermissionWarningCard inherits Rectangle {
     height: perm_vl.preferred-height;
-    width: min(parent.width - 40px, 336px);
-    x: (parent.width - self.width) / 2;
-    border-radius: 18px;
-    background: CediniaColors.bg_surface;
-    drop-shadow-blur: 14px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: CediniaColors.shadow_sm;
+    background: transparent;
 
-    perm_vl := VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
+    Rectangle {
+        width: min(max(0px, parent.width - 40px), 336px);
+        height: perm_vl.preferred-height;
+        x: (parent.width - self.width) / 2;
+        border-radius: 18px;
+        background: CediniaColors.bg_surface;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: CediniaColors.shadow_sm;
 
-        Text {
-            text: Translations.no_permission_scan_warning_text;
-            color: CediniaColors.warning;
-            font-size: Fonts.body_lg;
-            wrap: TextWrap.word-wrap;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
+        perm_vl := VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
 
-        TouchButton {
-            label: Translations.grant_text;
-            min_h: 44px;
-            radius: 14px;
-            bg: CediniaColors.accent;
-            fg: CediniaColors.fg_on_accent;
-            clicked => { AppState.request_storage_permission(); }
+            Text {
+                text: Translations.no_permission_scan_warning_text;
+                color: CediniaColors.warning;
+                font-size: Fonts.body_lg;
+                wrap: TextWrap.word-wrap;
+                horizontal-alignment: TextHorizontalAlignment.center;
+            }
+
+            TouchButton {
+                label: Translations.grant_text;
+                min_h: 44px;
+                radius: 14px;
+                bg: CediniaColors.accent;
+                fg: CediniaColors.fg_on_accent;
+                clicked => { AppState.request_storage_permission(); }
+            }
         }
     }
 }
