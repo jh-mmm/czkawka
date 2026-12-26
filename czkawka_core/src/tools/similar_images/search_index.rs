@@ -415,9 +415,29 @@ struct FlatByteMetric {
     hashes: Arc<FlatByteHashes>,
 }
 
+fn hamming_var_len(a: &[u8], b: &[u8]) -> u32 {
+    if a.len() == b.len() {
+        return hamming_bitwise_fast(a, b);
+    }
+    let min_len = a.len().min(b.len());
+    let len_diff_bits = a
+        .len()
+        .abs_diff(b.len())
+        .saturating_mul(8)
+        .min(u32::MAX as usize) as u32;
+    let prefix_dist = if min_len == 0 {
+        0
+    } else if let (Some(pa), Some(pb)) = (a.get(..min_len), b.get(..min_len)) {
+        hamming_bitwise_fast(pa, pb)
+    } else {
+        0
+    };
+    prefix_dist.saturating_add(len_diff_bits)
+}
+
 impl Metric<u32> for FlatByteMetric {
     fn distance(&self, a: &u32, b: &u32) -> u32 {
-        hamming_bitwise_fast(self.hashes.slice(*a), self.hashes.slice(*b))
+        hamming_var_len(self.hashes.slice(*a), self.hashes.slice(*b))
     }
 
     fn threshold_distance(&self, a: &u32, b: &u32, threshold: u32) -> Option<u32> {
@@ -446,18 +466,22 @@ impl FlatBytesLinearIndex {
         };
         let is_identity =
             indexed_ids.len() == num_hashes && indexed_ids.iter().enumerate().all(|(i, &id)| id as usize == i);
-        let indexed_data = if is_identity {
-            None
+        let (valid_ids, indexed_data) = if is_identity {
+            (indexed_ids.to_vec(), None)
         } else {
+            let mut valid = Vec::with_capacity(indexed_ids.len());
             let mut packed = Vec::with_capacity(indexed_ids.len().saturating_mul(hashes.stride));
             for &id in indexed_ids {
-                packed.extend_from_slice(hashes.slice(id));
+                if (id as usize) < num_hashes {
+                    valid.push(id);
+                    packed.extend_from_slice(hashes.slice(id));
+                }
             }
-            Some(packed)
+            (valid, Some(packed))
         };
         Self {
             hashes,
-            indexed_ids: indexed_ids.to_vec(),
+            indexed_ids: valid_ids,
             indexed_data,
         }
     }
@@ -489,7 +513,7 @@ impl Metric<u32> for VarLenMetric {
     fn distance(&self, a: &u32, b: &u32) -> u32 {
         let sa = self.hashes.get(*a as usize).map_or(&[][..], Vec::as_slice);
         let sb = self.hashes.get(*b as usize).map_or(&[][..], Vec::as_slice);
-        hamming_bitwise_fast(sa, sb)
+        hamming_var_len(sa, sb)
     }
 
     fn threshold_distance(&self, a: &u32, b: &u32, threshold: u32) -> Option<u32> {
@@ -770,5 +794,33 @@ mod tests {
             let expected = brute_force(&hashes, &indexed_ids, query_id, 4);
             assert_eq!(got, expected, "wraparound mismatch at query_id={query_id}");
         }
+    }
+
+    #[test]
+    fn var_len_bktree_handles_mismatched_hash_lengths() {
+        let hashes: Vec<ImHash> = vec![
+            vec![0x00, 0x00],
+            vec![0x00, 0x01],
+            vec![0x00, 0x00, 0xFF],
+            vec![],
+        ];
+        let indexed_ids: Vec<u32> = vec![0, 1, 2, 3];
+        let index = HashSearchIndex::build(&hashes, &indexed_ids, 4);
+        let mut scratch = index.new_scratch();
+        let got = index_find(&index, 0, 4, &mut scratch);
+        assert_eq!(got, vec![(0, 0), (1, 1)]);
+        let got_empty = index_find(&index, 3, 1, &mut scratch);
+        assert_eq!(got_empty, vec![(0, 3)]);
+    }
+
+    #[test]
+    fn flat_bytes_linear_filters_out_of_range_ids() {
+        let hashes: Vec<ImHash> = vec![vec![0x00; 32], vec![0x01; 32]];
+        let flat = FlatByteHashes::from_hashes(&hashes, 32);
+        let index = FlatBytesLinearIndex::build(flat, &[99, 1, 0]);
+        assert_eq!(index.indexed_ids, vec![1, 0]);
+        let mut found = Vec::new();
+        index.find_into(0, 0, |d, id| found.push((d, id)));
+        assert_eq!(found, vec![(0, 0)]);
     }
 }

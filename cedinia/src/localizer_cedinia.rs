@@ -27,9 +27,12 @@ pub(crate) fn localizer_cedinia() -> Box<dyn Localizer> {
     Box::from(DefaultLocalizer::new(&*LANGUAGE_LOADER_CEDINIA, &Localizations))
 }
 
-// Unbundled CJK scripts remain excluded from auto-detection; Simplified Chinese (zh-CN)
-// is bundled via NotoSansSC-Regular.otf and can be auto-detected safely.
-const EXCLUDED_AUTO_CODES: &[&str] = &["ko", "ja", "zh-TW"];
+// Exclude CJK scripts from auto-detection only on Android builds without the bundled CJK font.
+// When `bundled_cjk_font` is enabled, NotoSansCJK-Regular.ttc covers SC, TC, JP, and KR.
+#[cfg(any(feature = "bundled_cjk_font", not(target_os = "android")))]
+const EXCLUDED_AUTO_CODES: &[&str] = &[];
+#[cfg(all(not(feature = "bundled_cjk_font"), target_os = "android"))]
+const EXCLUDED_AUTO_CODES: &[&str] = &["ko", "ja", "zh-TW", "zh-CN"];
 
 pub(crate) fn detect_os_language_idx() -> i32 {
     #[cfg(not(target_os = "android"))]
@@ -67,7 +70,7 @@ fn matched_auto_language_idx(tag: &str) -> i32 {
     idx as i32
 }
 
-pub(crate) fn apply_language_preference(lang: &str) {
+pub(crate) fn apply_language_preference(lang: &str) -> String {
     let localizer = localizer_cedinia();
     let core_localizer = czkawka_core::localizer_core::localizer_core();
     let resolved_code = if czkawka_core::localizer_core::LANGUAGE_LIST
@@ -89,4 +92,5 @@ pub(crate) fn apply_language_preference(lang: &str) {
         let _ = localizer.select(std::slice::from_ref(&lang_id));
         let _ = core_localizer.select(&[lang_id]);
     }
+    resolved_code.to_string()
 }

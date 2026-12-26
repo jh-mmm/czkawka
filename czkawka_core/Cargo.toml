@@ -31,7 +31,7 @@ lofty = "0.26"
 # Needed by broken files
 zip = { version = "9.4", features = ["aes-crypto", "bzip2", "deflate", "time"], default-features = false }
 lopdf = "0.48.0"
-sevenz-rust2 = "0.29.0"
+sevenz-rust2 = "0.30.0"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }
 ruzstd = "0.9"

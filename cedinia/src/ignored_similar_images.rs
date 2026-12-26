@@ -178,7 +178,7 @@ fn members_from_scan_group(ref_img: Option<&ImagesEntry>, dup_imgs: &[ImagesEntr
 fn is_stored_member_changed_on_disk(member: &IgnoredImageMember) -> bool {
     match std::fs::metadata(Path::new(&member.path)) {
         Ok(meta) => {
-            if meta.len() != member.size {
+            if !meta.is_file() || meta.len() != member.size {
                 return true;
             }
             if let Ok(mtime) = meta.modified()
@@ -189,7 +189,7 @@ fn is_stored_member_changed_on_disk(member: &IgnoredImageMember) -> bool {
             }
             false
         }
-        Err(e) => e.kind() == ErrorKind::NotFound,
+        Err(e) => matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
     }
 }
 
@@ -211,8 +211,32 @@ fn canonical_path_key(path: &str, cache: &mut HashMap<String, String>) -> String
     if let Some(cached) = cache.get(path) {
         return cached.clone();
     }
-    let resolved = std::fs::canonicalize(Path::new(path))
-        .map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
+    let p = Path::new(path);
+    let resolved = if let Ok(canon) = std::fs::canonicalize(p) {
+        canon.to_string_lossy().into_owned()
+    } else {
+        // For deleted files behind symlinked roots (e.g. /sdcard vs /storage/emulated/0),
+        // canonicalize the longest existing ancestor and re-append the missing tail.
+        let mut tail = Vec::new();
+        let mut cur = p;
+        let mut canon_base = None;
+        while let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) {
+            tail.push(name);
+            if let Ok(c) = std::fs::canonicalize(parent) {
+                canon_base = Some(c);
+                break;
+            }
+            cur = parent;
+        }
+        if let Some(mut base) = canon_base {
+            for comp in tail.into_iter().rev() {
+                base.push(comp);
+            }
+            base.to_string_lossy().into_owned()
+        } else {
+            path.to_string()
+        }
+    };
     cache.insert(path.to_string(), resolved.clone());
     resolved
 }
@@ -293,8 +317,9 @@ pub fn filter_and_update_ignored_groups(
     hash_config: &str,
     scanned_dirs: &[PathBuf],
 ) -> Vec<(Option<ImagesEntry>, Vec<ImagesEntry>)> {
-    let _guard = STORE_LOCK.lock();
-    let mut store = load_store_unlocked();
+    // Load the snapshot under STORE_LOCK, then release it before doing disk I/O so UI-thread
+    // callers (ignored_groups_count, clear_ignored_groups, add_ignored_group) never stall.
+    let store = load_store();
     if store.groups.is_empty() {
         return groups;
     }
@@ -313,7 +338,7 @@ pub fn filter_and_update_ignored_groups(
 
     let mut canon_cache: HashMap<String, String> = HashMap::new();
     let mut indices_to_remove: HashSet<usize> = HashSet::new();
-    let mut store_dirty = false;
+    let mut pending_member_updates: Vec<(usize, Vec<IgnoredImageMember>)> = Vec::new();
 
     // 1. Automatically un-ignore any group whose in-scope member file was deleted or modified
     //    on disk. Members on unmounted/unscanned volumes (e.g. removed SD card) are not treated
@@ -395,35 +420,78 @@ pub fn filter_and_update_ignored_groups(
         }
 
         if let Some(idx) = matched_idx {
-            // If hash config changed while files are unchanged, refresh stored hash signature.
-            if let Some(record) = store.groups.get_mut(idx)
+            // Defer member rewrite until after the matching loop so `record_key_maps[idx]`
+            // never goes out of sync with `store.groups[idx].members`.
+            if let Some(record) = store.groups.get(idx)
                 && record.hash_config != hash_config
             {
-                record.members = scan_members;
-                record.hash_config = hash_config.to_string();
-                store_dirty = true;
+                pending_member_updates.push((idx, scan_members));
             }
         } else if !hidden_by_superset {
             kept_groups.push((ref_img, dup_imgs));
         }
     }
 
-    if !indices_to_remove.is_empty() {
-        let mut idx = 0usize;
-        store.groups.retain(|_| {
-            let keep = !indices_to_remove.contains(&idx);
-            idx += 1;
-            keep
-        });
-        store_dirty = true;
-        info!(
-            "Auto-cancelled {} changed ignored similar-image group(s)",
-            indices_to_remove.len()
-        );
-    }
+    if !indices_to_remove.is_empty() || !pending_member_updates.is_empty() {
+        let mut remove_keys: HashSet<Vec<String>> = HashSet::new();
+        for &idx in &indices_to_remove {
+            if let Some(record) = store.groups.get(idx) {
+                let mut keys: Vec<String> = record
+                    .members
+                    .iter()
+                    .map(|m| canonical_path_key(&m.path, &mut canon_cache))
+                    .collect();
+                keys.sort_unstable();
+                remove_keys.insert(keys);
+            }
+        }
+        let mut update_map: HashMap<Vec<String>, Vec<IgnoredImageMember>> = HashMap::new();
+        for (idx, updated_members) in pending_member_updates {
+            if indices_to_remove.contains(&idx) {
+                continue;
+            }
+            if let Some(record) = store.groups.get(idx) {
+                let mut keys: Vec<String> = record
+                    .members
+                    .iter()
+                    .map(|m| canonical_path_key(&m.path, &mut canon_cache))
+                    .collect();
+                keys.sort_unstable();
+                update_map.insert(keys, updated_members);
+            }
+        }
 
-    if store_dirty {
-        save_store_unlocked(&store);
+        let _guard = STORE_LOCK.lock();
+        let mut latest = load_store_unlocked();
+        let mut dirty = false;
+        let mut removed_count = 0usize;
+        latest.groups.retain_mut(|g| {
+            let mut keys: Vec<String> = g
+                .members
+                .iter()
+                .map(|m| canonical_path_key(&m.path, &mut canon_cache))
+                .collect();
+            keys.sort_unstable();
+            if remove_keys.contains(&keys) {
+                dirty = true;
+                removed_count += 1;
+                return false;
+            }
+            if let Some(updated_members) = update_map.get(&keys)
+                && g.hash_config != hash_config
+            {
+                g.members = updated_members.clone();
+                g.hash_config = hash_config.to_string();
+                dirty = true;
+            }
+            true
+        });
+        if removed_count > 0 {
+            info!("Auto-cancelled {removed_count} changed ignored similar-image group(s)");
+        }
+        if dirty {
+            save_store_unlocked(&latest);
+        }
     }
 
     kept_groups

@@ -1,9 +1,8 @@
-import "./fonts/NotoSansSC-Regular.otf";
 import { Palette } from "std-widgets.slint";
 import { Icons } from "globals/icons.slint";
 import { Fonts } from "globals/fonts.slint";
 import { CediniaColors } from "globals/colors.slint";
-import { ActiveTool, DirectoryEntry, FileEntry, ScanState, SimilarGroupCard } from "globals/common.slint";
+import { ActiveTool, ConfirmPopupAction, DirectoryEntry, FileEntry, ScanState, SimilarGroupCard } from "globals/common.slint";
 import { AppState, BadNamesSettings, BigFilesSettings, BrokenFilesSettings, DiskUsageSettings, DuplicateSettings, GeneralSettings, SameMusicSettings, SimilarImagesSettings, SimilarVideosSettings, TemporaryFilesSettings } from "globals/app_state.slint";
 import { TopAppBar } from "screens/top_bar.slint";
 import { BottomNavBar } from "screens/bottom_nav.slint";
@@ -18,13 +17,14 @@ import { DiskUsageRow, DiskUsageState } from "globals/disk_usage_state.slint";
 import { SettingsScreen } from "screens/settings_screen.slint";
 import { HomeScreen } from "screens/home_screen.slint";
 import { DirectoriesScreen } from "screens/directories_screen.slint";
+import { IconLabel } from "components/icon_label.slint";
+import { ScrimDialog } from "components/scrim_dialog.slint";
 import { TouchButton } from "components/buttons/touch_button.slint";
 import { Translations } from "globals/translations.slint";
 
 export { AppState, FileSearchChip, FileSearchRow, FileSearchState, DiskUsageRow, DiskUsageSettings, DiskUsageState, GeneralSettings, DuplicateSettings, SimilarImagesSettings, BigFilesSettings, SameMusicSettings, BrokenFilesSettings, BadNamesSettings, TemporaryFilesSettings, SimilarVideosSettings, Translations }
 export component MainWindow inherits Window {
     title: "Cedinia";
-    default-font-family: "Noto Sans SC";
     background: CediniaColors.bg_primary;
 
     min-width: 320px;
@@ -55,6 +55,7 @@ export component MainWindow inherits Window {
         if (AppState.is_desktop) {
             GeneralSettings.system_dark_theme = _os_dark_watch;
         }
+        root_focus.focus();
     }
 
     changed _os_dark_watch => {
@@ -62,6 +63,45 @@ export component MainWindow inherits Window {
             GeneralSettings.system_dark_theme = _os_dark_watch;
         }
     }
+
+    root_focus := FocusScope {
+        width: root.width;
+        height: root.height;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (AppState.show_permission_popup) {
+                    AppState.show_permission_popup = false;
+                    return EventResult.accept;
+                }
+                if (AppState.scan_state == ScanState.Stopping || AppState.delete_running) {
+                    return EventResult.accept;
+                }
+                if (AppState.delete_errors_visible) {
+                    AppState.delete_errors_visible = false;
+                    return EventResult.accept;
+                }
+                if (AppState.confirm_popup_visible) {
+                    AppState.confirm_popup_cancel();
+                    return EventResult.accept;
+                }
+                if (AppState.gallery_delete_popup_visible) {
+                    AppState.gallery_delete_popup_visible = false;
+                    return EventResult.accept;
+                }
+                if (AppState.compare_visible) {
+                    AppState.compare_diff_active = false;
+                    AppState.compare_diff_failed = false;
+                    AppState.compare_close();
+                    return EventResult.accept;
+                }
+                if (AppState.active_tool != ActiveTool.Home) {
+                    AppState.active_tool = ActiveTool.Home;
+                    return EventResult.accept;
+                }
+            }
+            return EventResult.reject;
+        }
 
     VerticalLayout {
         spacing: 0px;
@@ -263,6 +303,198 @@ export component MainWindow inherits Window {
         bottom_inset: root.bottom_inset;
     }
 
+    // Global action confirmation, deletion progress, and error dialogs (cover TopAppBar & BottomNavBar).
+    if AppState.confirm_popup_visible : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 130;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 360px;
+        side_margin: 32px;
+        card_radius: 24px;
+        card_padding: 22px;
+        card_spacing: 16px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: AppState.confirm_popup_message;
+            color: CediniaColors.text_primary;
+            font-size: Fonts.label_lg;
+            font-weight: Fonts.semibold;
+            wrap: TextWrap.word-wrap;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            TouchButton {
+                label: Translations.cancel_text;
+                horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.bg_elevated;
+                fg: CediniaColors.text_primary;
+                clicked => { AppState.confirm_popup_cancel(); }
+            }
+
+            TouchButton {
+                label: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? Translations.rename_text : Translations.delete_text;
+                horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
+                bg: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? CediniaColors.accent : CediniaColors.danger;
+                fg: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? CediniaColors.fg_on_accent : CediniaColors.fg_on_danger;
+                clicked => { AppState.confirm_popup_ok(); }
+            }
+        }
+    }
+
+    if AppState.gallery_delete_popup_visible : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 130;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 360px;
+        side_margin: 32px;
+        card_radius: 24px;
+        card_padding: 22px;
+        card_spacing: 14px;
+        shadow_blur: 32px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: AppState.gallery_delete_message;
+            color: CediniaColors.text_primary;
+            font-size: Fonts.title;
+            font-weight: Fonts.bold;
+            wrap: TextWrap.word-wrap;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        if AppState.gallery_delete_warning != "" : IconLabel {
+            icon: Icons.warning;
+            text: AppState.gallery_delete_warning;
+            color: CediniaColors.warning;
+            font_size: Fonts.body_lg;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            TouchButton {
+                label: Translations.gallery_back_text;
+                horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.bg_elevated;
+                fg: CediniaColors.text_primary;
+                clicked => { AppState.gallery_delete_popup_visible = false; }
+            }
+
+            TouchButton {
+                label: Translations.gallery_confirm_delete_text;
+                horizontal-stretch: 1.0;
+                min_h: 48px;
+                radius: 14px;
+                bg: CediniaColors.danger;
+                fg: CediniaColors.fg_on_danger;
+                clicked => { AppState.confirm_gallery_delete(); }
+            }
+        }
+    }
+
+    if AppState.delete_running : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 135;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 340px;
+        side_margin: 32px;
+        card_radius: 24px;
+        card_padding: 22px;
+        card_spacing: 14px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: Translations.deleting_files_text;
+            color: CediniaColors.text_primary;
+            font-size: Fonts.title;
+            font-weight: Fonts.bold;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        Text {
+            text: AppState.delete_progress_text;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.body_lg;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        TouchButton {
+            label: Translations.stop_text;
+            min_h: 46px;
+            radius: 14px;
+            bg: CediniaColors.warning;
+            fg: CediniaColors.fg_on_accent;
+            clicked => { AppState.delete_stop_requested(); }
+        }
+    }
+
+    if AppState.delete_errors_visible : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 140;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 380px;
+        side_margin: 32px;
+        card_radius: 24px;
+        card_padding: 22px;
+        card_spacing: 14px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: Translations.delete_errors_title_text;
+            color: CediniaColors.warning;
+            font-size: Fonts.title;
+            font-weight: Fonts.bold;
+            wrap: TextWrap.word-wrap;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        Flickable {
+            height: min(err_txt.preferred-height, max(80px, root.height - 220px));
+            content-width: self.width;
+            content-height: err_txt.preferred-height;
+            clip: true;
+
+            err_txt := Text {
+                width: parent.width;
+                text: AppState.delete_errors_text;
+                color: CediniaColors.text_secondary;
+                font-size: Fonts.caption;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+
+        TouchButton {
+            label: Translations.ok_text;
+            min_h: 46px;
+            radius: 14px;
+            bg: CediniaColors.bg_elevated;
+            fg: CediniaColors.text_primary;
+            clicked => { AppState.delete_errors_visible = false; }
+        }
+    }
+
     if AppState.scan_state == ScanState.Stopping : Rectangle {
         z: 150;
         background: CediniaColors.scrim_strong;
@@ -366,5 +598,6 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
     }
 }

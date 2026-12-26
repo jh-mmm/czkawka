@@ -1,7 +1,7 @@
 import { Icons } from "../globals/icons.slint";
 import { Fonts } from "../globals/fonts.slint";
 import { CediniaColors } from "../globals/colors.slint";
-import { ConfirmPopupAction, FileEntry, FileEntryIdx, ScanState, SelectionSheet } from "../globals/common.slint";
+import { FileEntry, FileEntryIdx, ScanState, SelectionSheet } from "../globals/common.slint";
 import { AppState } from "../globals/app_state.slint";
 import { Translations } from "../globals/translations.slint";
 import { FileRow } from "../components/file_row.slint";
@@ -11,7 +11,7 @@ import { CircleIconButton } from "../components/buttons/circle_icon_button.slint
 import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
-import { ScrimDialog } from "../components/scrim_dialog.slint";
+import { PermissionWarningCard } from "../components/permission_warning_card.slint";
 import { SelectionMenuSheet } from "../components/selection_menu_sheet.slint";
 import { DeselectionMenuSheet } from "../components/deselection_menu_sheet.slint";
 import { ListView } from "std-widgets.slint";
@@ -218,38 +218,7 @@ export component ResultsList {
                     message_font_size: 15px;
                 }
 
-                if !AppState.storage_permission_granted : Rectangle {
-                    height: perm_vl.preferred-height;
-                    width: min(parent.width - 40px, 336px);
-                    x: (parent.width - self.width) / 2;
-                    border-radius: 18px;
-                    background: CediniaColors.bg_surface;
-                    drop-shadow-blur: 14px;
-                    drop-shadow-offset-y: 4px;
-                    drop-shadow-color: CediniaColors.shadow_sm;
-
-                    perm_vl := VerticalLayout {
-                        padding: 16px;
-                        spacing: 12px;
-
-                        Text {
-                            text: Translations.no_permission_scan_warning_text;
-                            color: CediniaColors.warning;
-                            font-size: Fonts.body_lg;
-                            wrap: TextWrap.word-wrap;
-                            horizontal-alignment: TextHorizontalAlignment.center;
-                        }
-
-                        TouchButton {
-                            label: Translations.grant_text;
-                            min_h: 44px;
-                            radius: 14px;
-                            bg: CediniaColors.accent;
-                            fg: CediniaColors.fg_on_accent;
-                            clicked => { AppState.request_storage_permission(); }
-                        }
-                    }
-                }
+                if !AppState.storage_permission_granted : PermissionWarningCard {}
             }
         }
     }
@@ -291,137 +260,6 @@ export component ResultsList {
 
 
 
-    if AppState.confirm_popup_visible : ScrimDialog {
-        x: 0; y: 0;
-        width: root.width;
-        height: root.height;
-        z: 40;
-        strong_scrim: true;
-        dismissible: false;
-        card_max_width: 360px;
-        side_margin: 32px;
-        card_radius: 24px;
-        card_padding: 22px;
-        card_spacing: 16px;
-        shadow_color: CediniaColors.shadow_xl;
-
-        Text {
-            text: AppState.confirm_popup_message;
-            color: CediniaColors.text_primary;
-            font-size: Fonts.label_lg;
-            font-weight: Fonts.semibold;
-            wrap: TextWrap.word-wrap;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
-
-        HorizontalLayout {
-            spacing: 10px;
-
-            TouchButton {
-                label: Translations.cancel_text;
-                horizontal-stretch: 1.0;
-                min_h: 48px;
-                radius: 14px;
-                bg: CediniaColors.bg_elevated;
-                fg: CediniaColors.text_primary;
-                clicked => { AppState.confirm_popup_cancel(); }
-            }
-
-            TouchButton {
-                label: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? Translations.rename_text : Translations.delete_text;
-                horizontal-stretch: 1.0;
-                min_h: 48px;
-                radius: 14px;
-                bg: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? CediniaColors.accent : CediniaColors.danger;
-                fg: (AppState.confirm_popup_action == ConfirmPopupAction.Rename || AppState.confirm_popup_action == ConfirmPopupAction.RenameBadNames) ? CediniaColors.fg_on_accent : CediniaColors.fg_on_danger;
-                clicked => { AppState.confirm_popup_ok(); }
-            }
-        }
-    }
-
-
-
-    if AppState.delete_running : ScrimDialog {
-        x: 0; y: 0;
-        width: root.width;
-        height: root.height;
-        z: 35;
-        strong_scrim: true;
-        dismissible: false;
-        card_max_width: 340px;
-        side_margin: 32px;
-        card_radius: 24px;
-        card_padding: 22px;
-        card_spacing: 14px;
-        shadow_color: CediniaColors.shadow_xl;
-
-        Text {
-            text: Translations.deleting_files_text;
-            color: CediniaColors.text_primary;
-            font-size: Fonts.title;
-            font-weight: Fonts.bold;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
-
-        Text {
-            text: AppState.delete_progress_text;
-            color: CediniaColors.text_secondary;
-            font-size: Fonts.body_lg;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
-
-        TouchButton {
-            label: Translations.stop_text;
-            min_h: 46px;
-            radius: 14px;
-            bg: CediniaColors.warning;
-            fg: CediniaColors.fg_on_accent;
-            clicked => { AppState.delete_stop_requested(); }
-        }
-    }
-
-    if AppState.delete_errors_visible : ScrimDialog {
-        x: 0; y: 0;
-        width: root.width;
-        height: root.height;
-        z: 30;
-        strong_scrim: true;
-        dismissible: false;
-        card_max_width: 380px;
-        side_margin: 32px;
-        card_radius: 24px;
-        card_padding: 22px;
-        card_spacing: 14px;
-        shadow_color: CediniaColors.shadow_xl;
-
-        Text {
-            text: Translations.delete_errors_title_text;
-            color: CediniaColors.warning;
-            font-size: Fonts.title;
-            font-weight: Fonts.bold;
-            wrap: TextWrap.word-wrap;
-            horizontal-alignment: TextHorizontalAlignment.center;
-        }
-
-        Text {
-            text: AppState.delete_errors_text;
-            color: CediniaColors.text_secondary;
-            font-size: Fonts.caption;
-            wrap: TextWrap.word-wrap;
-        }
-
-        TouchButton {
-            label: Translations.ok_text;
-            min_h: 46px;
-            radius: 14px;
-            bg: CediniaColors.bg_elevated;
-            fg: CediniaColors.text_primary;
-            clicked => { AppState.delete_errors_visible = false; }
-        }
-    }
-
-
-
     if root.has_group_actions && AppState.ignore_undo_visible : Rectangle {
         x: 12px;
         y: root.height - self.height - 21px;
@@ -435,6 +273,9 @@ export component ResultsList {
         drop-shadow-blur: 18px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: CediniaColors.shadow_lg;
+
+        // Block taps on banner background from passing through to underlying list rows.
+        TouchArea {}
 
         HorizontalLayout {
             padding-left: 16px;

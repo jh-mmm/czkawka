@@ -27,7 +27,7 @@ export component ScrimDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(parent.width - root.side_margin, root.card_max_width);
-        height: vl.preferred-height;
+        height: min(vl.preferred-height, max(120px, parent.height - 32px));
         border-radius: root.card_radius;
         background: root.card_bg;
         border-width: root.bordered ? 1px : 0px;
@@ -36,6 +36,9 @@ export component ScrimDialog inherits Rectangle {
         drop-shadow-offset-y: 8px;
         drop-shadow-color: root.shadow_color;
         clip: true;
+
+        // Absorb taps on dialog whitespace/text so they never pass through to the dismiss scrim.
+        TouchArea {}
 
         vl := VerticalLayout {
             padding: root.card_padding;

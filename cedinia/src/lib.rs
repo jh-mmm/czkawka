@@ -2,6 +2,7 @@
 #![allow(clippy::indexing_slicing)]
 #![allow(clippy::todo)]
 mod app;
+mod bundled_font;
 mod callbacks;
 pub mod common;
 mod compare;

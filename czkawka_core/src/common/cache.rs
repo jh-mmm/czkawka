@@ -168,6 +168,19 @@ pub fn load_cache_from_file_generalized_by_path<T>(
 where
     for<'a> T: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
 {
+    let (messages, loaded) =
+        load_cache_from_file_generalized_by_path_with_removed(cache_file_name, delete_outdated_cache, used_files);
+    (messages, loaded.map(|(map, _)| map))
+}
+
+fn load_cache_from_file_generalized_by_path_with_removed<T>(
+    cache_file_name: &str,
+    delete_outdated_cache: bool,
+    used_files: &BTreeMap<String, T>,
+) -> (Messages, Option<(BTreeMap<String, T>, bool)>)
+where
+    for<'a> T: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
+{
     let check_file = |file_entry: &T| {
         let file_entry_path_str = file_entry.get_path().to_string_lossy();
         let key: &str = file_entry_path_str.as_ref();
@@ -183,8 +196,8 @@ where
     };
 
     let (text_messages, vec_loaded_cache) =
-        load_cache_from_file_generalized(cache_file_name, delete_outdated_cache, check_file);
-    let Some(vec_loaded_entries) = vec_loaded_cache else {
+        load_cache_from_file_generalized_inner(cache_file_name, delete_outdated_cache, check_file);
+    let Some((vec_loaded_entries, removed_outdated)) = vec_loaded_cache else {
         return (text_messages, None);
     };
 
@@ -200,7 +213,7 @@ where
         start_time.elapsed()
     );
 
-    (text_messages, Some(map_loaded_entries))
+    (text_messages, Some((map_loaded_entries, removed_outdated)))
 }
 
 #[fun_time(message = "load_cache_from_file_generalized_by_size", level = "debug")]
@@ -270,6 +283,19 @@ fn load_cache_from_file_generalized<T, F>(
     delete_outdated_cache: bool,
     check_func: F,
 ) -> (Messages, Option<Vec<T>>)
+where
+    for<'a> T: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
+    F: Fn(&T) -> bool + Send + Sync,
+{
+    let (messages, loaded) = load_cache_from_file_generalized_inner(cache_file_name, delete_outdated_cache, check_func);
+    (messages, loaded.map(|(entries, _)| entries))
+}
+
+fn load_cache_from_file_generalized_inner<T, F>(
+    cache_file_name: &str,
+    delete_outdated_cache: bool,
+    check_func: F,
+) -> (Messages, Option<(Vec<T>, bool)>)
 where
     for<'a> T: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
     F: Fn(&T) -> bool + Send + Sync,
@@ -349,6 +375,8 @@ where
             update_cleaning_timestamp(cache_file_name);
         }
 
+        let removed_outdated = vec_loaded_entries.len() < initial_number_of_entries;
+
         debug!(
             "Completed removing outdated cache entries, removed {} out of all {} entries in {:?}",
             initial_number_of_entries - vec_loaded_entries.len(),
@@ -366,7 +394,7 @@ where
             vec_loaded_entries.len(),
             get_cache_size(&cache_full_name)
         );
-        return (text_messages, Some(vec_loaded_entries));
+        return (text_messages, Some((vec_loaded_entries, removed_outdated)));
     }
     debug!("Failed to load cache from file {cache_file_name} because not exists");
     (text_messages, None)
@@ -444,22 +472,33 @@ where
 
 pub(crate) fn load_and_split_cache_generalized_by_path<C: CommonData, K>(
     cache_file_name: &str,
-    mut items_to_check: BTreeMap<String, K>,
+    items_to_check: BTreeMap<String, K>,
     common_data: &mut C,
 ) -> (BTreeMap<String, K>, BTreeMap<String, K>, BTreeMap<String, K>)
 where
     for<'a> K: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
 {
-    if !common_data.get_use_cache() {
-        return (Default::default(), Default::default(), items_to_check);
-    }
+    let (loaded, cached, non_cached, _) =
+        load_and_split_cache_generalized_by_path_with_removed(cache_file_name, items_to_check, common_data);
+    (loaded, cached, non_cached)
+}
 
-    let loaded_hash_map;
+pub(crate) fn load_and_split_cache_generalized_by_path_with_removed<C: CommonData, K>(
+    cache_file_name: &str,
+    mut items_to_check: BTreeMap<String, K>,
+    common_data: &mut C,
+) -> (BTreeMap<String, K>, BTreeMap<String, K>, BTreeMap<String, K>, bool)
+where
+    for<'a> K: Deserialize<'a> + ResultEntry + Sized + Send + Sync + Clone,
+{
+    if !common_data.get_use_cache() {
+        return (Default::default(), Default::default(), items_to_check, false);
+    }
 
     let mut records_already_cached: BTreeMap<String, K> = Default::default();
     let mut non_cached_files_to_check: BTreeMap<String, K> = Default::default();
 
-    let (messages, loaded_items) = load_cache_from_file_generalized_by_path::<K>(
+    let (messages, loaded_items) = load_cache_from_file_generalized_by_path_with_removed::<K>(
         cache_file_name,
         common_data.get_delete_outdated_cache(),
         &items_to_check,
@@ -467,7 +506,7 @@ where
     common_data
         .get_text_messages_mut()
         .extend_with_another_messages(messages);
-    loaded_hash_map = loaded_items.unwrap_or_default();
+    let (loaded_hash_map, removed_outdated) = loaded_items.unwrap_or_default();
 
     debug!("load_cache - Starting to check for differences");
     extract_loaded_cache(
@@ -495,7 +534,12 @@ where
             BINARY
         ),
     );
-    (loaded_hash_map, records_already_cached, non_cached_files_to_check)
+    (
+        loaded_hash_map,
+        records_already_cached,
+        non_cached_files_to_check,
+        removed_outdated,
+    )
 }
 
 pub(crate) fn save_and_connect_cache_generalized_by_path<C: CommonData, K>(

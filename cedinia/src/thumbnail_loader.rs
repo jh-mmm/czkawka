@@ -106,10 +106,15 @@ fn try_read_thumbnail_cache(cache_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn try_write_thumbnail_cache(cache_path: &Path, rgba: &[u8], w: u32, h: u32) {
-    let tmp = cache_path.with_extension("tmp");
-    let written = encode_rgba_as_thumbnail(rgba, w, h).and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()));
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = cache_path.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
+    let written =
+        encode_rgba_as_thumbnail(rgba, w, h).and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()));
     if written.is_ok() {
-        let _ = std::fs::rename(&tmp, cache_path);
+        if std::fs::rename(&tmp, cache_path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     } else {
         let _ = std::fs::remove_file(&tmp);
     }

@@ -77,6 +77,8 @@ femtovg_wgpu = ["slint/renderer-femtovg-wgpu"]
 vello = ["slint/renderer-vello"]
 winit_femtovg = ["slint/renderer-winit-femtovg"]
 winit_software = ["slint/renderer-winit-software"]
+# Compiles the Noto Sans CJK font into the binary (file from the CZKAWKA_CJK_FONT env variable) so CJK text shows without a system font; CI turns it on
+bundled_cjk_font = ["slint/unstable-fontique-012"]
 
 #  Android packaging metadata (used by cargo-apk)
 [package.metadata.android]

@@ -354,24 +354,16 @@ pub fn apply_settings_to_gui(win: &MainWindow, s: &CediniaSettings) {
         StringComboBoxItems::idx_from_config_name(&s.similar_images_similarity_preset, &items.similarity_preset);
     win.global::<SimilarImagesSettings>()
         .set_similarity_preset(sp_idx as i32);
-    win.global::<SimilarImagesSettings>()
-        .set_similarity_preset_value(s.similar_images_similarity_preset.clone().into());
 
     let hs_idx = StringComboBoxItems::idx_from_config_name(&s.similar_images_hash_size, &items.hash_size);
     win.global::<SimilarImagesSettings>().set_hash_size_idx(hs_idx as i32);
-    win.global::<SimilarImagesSettings>()
-        .set_hash_size_value(s.similar_images_hash_size.clone().into());
 
     let ha_idx = StringComboBoxItems::idx_from_config_name(&s.similar_images_hash_alg, &items.hash_alg);
     win.global::<SimilarImagesSettings>().set_hash_alg_idx(ha_idx as i32);
-    win.global::<SimilarImagesSettings>()
-        .set_hash_alg_value(s.similar_images_hash_alg.clone().into());
 
     let if_idx = StringComboBoxItems::idx_from_config_name(&s.similar_images_image_filter, &items.image_filter);
     win.global::<SimilarImagesSettings>()
         .set_image_filter_idx(if_idx as i32);
-    win.global::<SimilarImagesSettings>()
-        .set_image_filter_value(s.similar_images_image_filter.clone().into());
 
     let gi_idx = StringComboBoxItems::idx_from_config_name(
         &s.similar_images_geometric_invariance,
@@ -379,8 +371,6 @@ pub fn apply_settings_to_gui(win: &MainWindow, s: &CediniaSettings) {
     );
     win.global::<SimilarImagesSettings>()
         .set_geometric_invariance_idx(gi_idx as i32);
-    win.global::<SimilarImagesSettings>()
-        .set_geometric_invariance_value(s.similar_images_geometric_invariance.clone().into());
 
     win.global::<SimilarImagesSettings>()
         .set_ignore_same_size(s.similar_images_ignore_same_size);

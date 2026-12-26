@@ -116,13 +116,25 @@ fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
 }
 
 /// Reads image dimensions from common container headers without decoding pixel data,
-/// so decompression bombs can be rejected before calling `imagia::thumbnail_file`.
-fn probe_header_dimensions(path: &str) -> Option<(u32, u32)> {
+/// so decompression bombs can be rejected before calling `imagia::thumbnail_file` and
+/// extreme aspect-ratio images can size their first decode appropriately.
+pub(crate) fn probe_header_dimensions(path: &str) -> Option<(u32, u32)> {
     use std::io::{Read, Seek, SeekFrom};
 
     let mut file = std::fs::File::open(path).ok()?;
     let mut head = [0u8; 32];
-    let n = file.read(&mut head).ok()?;
+    let mut n = 0;
+    while let Some(buf) = head.get_mut(n..) {
+        if buf.is_empty() {
+            break;
+        }
+        match file.read(buf) {
+            Ok(0) => break,
+            Ok(read) => n += read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
     let h = head.get(..n)?;
 
     // PNG: 8-byte signature + 4-byte length + "IHDR" + u32 BE width + u32 BE height
@@ -135,13 +147,26 @@ fn probe_header_dimensions(path: &str) -> Option<(u32, u32)> {
         return Some((w, ht));
     }
 
-    // BMP: "BM" + i32 LE width/height at offsets 18/22
+    // BMP: distinguish OS/2 BITMAPCOREHEADER (12 bytes, u16 LE dims at 18/20) from
+    // Windows BITMAPINFOHEADER/V4/V5 (>= 40 bytes, i32 LE dims at 18/22).
     if h.get(..2) == Some(b"BM")
-        && let (Some(wb), Some(hb)) = (h.get(18..22), h.get(22..26))
+        && let Some(dib_bytes) = h.get(14..18)
     {
-        let w = i32::from_le_bytes(wb.try_into().ok()?).unsigned_abs();
-        let ht = i32::from_le_bytes(hb.try_into().ok()?).unsigned_abs();
-        return Some((w, ht));
+        let dib_size = u32::from_le_bytes(dib_bytes.try_into().ok()?);
+        if dib_size == 12
+            && let (Some(wb), Some(hb)) = (h.get(18..20), h.get(20..22))
+        {
+            let w = u32::from(u16::from_le_bytes(wb.try_into().ok()?));
+            let ht = u32::from(u16::from_le_bytes(hb.try_into().ok()?));
+            return Some((w, ht));
+        }
+        if dib_size >= 40
+            && let (Some(wb), Some(hb)) = (h.get(18..22), h.get(22..26))
+        {
+            let w = i32::from_le_bytes(wb.try_into().ok()?).unsigned_abs();
+            let ht = i32::from_le_bytes(hb.try_into().ok()?).unsigned_abs();
+            return Some((w, ht));
+        }
     }
 
     // WebP: "RIFF" + size + "WEBP" + chunk fourcc
@@ -208,7 +233,8 @@ fn probe_header_dimensions(path: &str) -> Option<(u32, u32)> {
                 file.read_exact(&mut sof).ok()?;
                 let ht = u32::from(u16::from_be_bytes([sof[1], sof[2]]));
                 let w = u32::from(u16::from_be_bytes([sof[3], sof[4]]));
-                return Some((w, ht));
+                // JPEG DNL (0xDC) images legitimately set height = 0 in SOF; defer to the decoder.
+                return (w > 0 && ht > 0).then_some((w, ht));
             }
             file.seek(SeekFrom::Current((seg_len - 2) as i64)).ok()?;
         }
@@ -242,27 +268,31 @@ fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage,
     if let Some(opts) = opts {
         check_file_size(path)?;
         let fast_result = panic::catch_unwind(|| imagia::thumbnail_file(path, opts.max_width, opts.max_height));
-        if let Ok(Ok(thumbnail)) = fast_result {
-            // Reject oversized originals explicitly instead of falling through to full decode.
-            if u64::from(thumbnail.original_width) * u64::from(thumbnail.original_height)
-                > u64::from(MAXIMUM_IMAGE_PIXELS)
-            {
-                return Err(flc!(
-                    "core_image_too_large",
-                    width = thumbnail.original_width,
-                    height = thumbnail.original_height,
-                    max = MAXIMUM_IMAGE_PIXELS
-                ));
+        match fast_result {
+            Ok(Ok(thumbnail)) => {
+                // Reject oversized originals explicitly instead of falling through to full decode.
+                if u64::from(thumbnail.original_width) * u64::from(thumbnail.original_height)
+                    > u64::from(MAXIMUM_IMAGE_PIXELS)
+                {
+                    return Err(flc!(
+                        "core_image_too_large",
+                        width = thumbnail.original_width,
+                        height = thumbnail.original_height,
+                        max = MAXIMUM_IMAGE_PIXELS
+                    ));
+                }
+                if check_dimensions(thumbnail.original_width, thumbnail.original_height, path).is_ok()
+                    && check_image_size(&thumbnail.image, path).is_ok()
+                {
+                    return Ok(LoadedImage {
+                        image: thumbnail.image,
+                        original_width: thumbnail.original_width,
+                        original_height: thumbnail.original_height,
+                    });
+                }
             }
-            if check_dimensions(thumbnail.original_width, thumbnail.original_height, path).is_ok()
-                && check_image_size(&thumbnail.image, path).is_ok()
-            {
-                return Ok(LoadedImage {
-                    image: thumbnail.image,
-                    original_width: thumbnail.original_width,
-                    original_height: thumbnail.original_height,
-                });
-            }
+            Ok(Err(_)) => {}
+            Err(payload) => panic::resume_unwind(payload),
         }
     }
 
@@ -363,13 +393,16 @@ pub fn encode_rgba_as_thumbnail(rgba: &[u8], width: u32, height: u32) -> Result<
 
 /// Decodes a cached thumbnail (JPEG or PNG, detected from header) into RGBA8 pixels.
 pub fn decode_thumbnail_as_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
-    let image = Decode::new(bytes)
-        .limits(decode_limits())
-        .threads(1)
-        .run()
-        .map_err(|e| e.to_string())?;
-    let (width, height) = (image.width(), image.height());
-    Ok((image.into_rgba8(), width, height))
+    panic::catch_unwind(|| {
+        let image = Decode::new(bytes)
+            .limits(decode_limits())
+            .threads(1)
+            .run()
+            .map_err(|e| e.to_string())?;
+        let (width, height) = (image.width(), image.height());
+        Ok((image.into_rgba8(), width, height))
+    })
+    .unwrap_or_else(|_| Err(create_crash_message("imagia", "<thumbnail cache>", IMAGIA_ISSUES_URL)))
 }
 
 pub fn resize_image_exact(image: &Image, width: u32, height: u32, filter: Filter) -> Image {
@@ -500,5 +533,46 @@ mod tests {
         load_image_from_path("nonexistent.jpg", None).unwrap_err();
         load_image_from_path_lenient("nonexistent.jpg", None).unwrap_err();
         check_image_decodes_strictly("nonexistent.jpg").unwrap_err();
+    }
+
+    #[test]
+    fn test_probe_header_dimensions_os2_bmp_and_jpeg_dnl() {
+        let dir = tempfile::TempDir::new().unwrap();
+
+        // OS/2 1.x BMP (BITMAPCOREHEADER: DIB header size = 12, u16 LE width=64, height=48)
+        let mut os2_bmp = vec![0u8; 26];
+        os2_bmp[0..2].copy_from_slice(b"BM");
+        os2_bmp[14..18].copy_from_slice(&12u32.to_le_bytes());
+        os2_bmp[18..20].copy_from_slice(&64u16.to_le_bytes());
+        os2_bmp[20..22].copy_from_slice(&48u16.to_le_bytes());
+        os2_bmp[22..24].copy_from_slice(&1u16.to_le_bytes());
+        os2_bmp[24..26].copy_from_slice(&24u16.to_le_bytes());
+        let os2_path = dir.path().join("os2.bmp");
+        std::fs::write(&os2_path, os2_bmp).unwrap();
+        assert_eq!(probe_header_dimensions(&os2_path.to_string_lossy()), Some((64, 48)));
+
+        // Windows BITMAPINFOHEADER (DIB header size = 40, i32 LE width=100, negative height=-80)
+        let mut win_bmp = vec![0u8; 26];
+        win_bmp[0..2].copy_from_slice(b"BM");
+        win_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        win_bmp[18..22].copy_from_slice(&100i32.to_le_bytes());
+        win_bmp[22..26].copy_from_slice(&(-80i32).to_le_bytes());
+        let win_path = dir.path().join("win.bmp");
+        std::fs::write(&win_path, win_bmp).unwrap();
+        assert_eq!(probe_header_dimensions(&win_path.to_string_lossy()), Some((100, 80)));
+
+        // JPEG SOF0 with height = 0 (DNL marker deferred) must return None instead of Some((w, 0))
+        let mut dnl_jpg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+        dnl_jpg.extend_from_slice(&0u16.to_be_bytes()); // height = 0
+        dnl_jpg.extend_from_slice(&320u16.to_be_bytes()); // width = 320
+        dnl_jpg.extend_from_slice(&[0x01, 0x01, 0x11, 0x00]);
+        let dnl_path = dir.path().join("dnl.jpg");
+        std::fs::write(&dnl_path, dnl_jpg).unwrap();
+        assert_eq!(probe_header_dimensions(&dnl_path.to_string_lossy()), None);
+    }
+
+    #[test]
+    fn test_decode_thumbnail_as_rgba_rejects_corrupt_bytes() {
+        decode_thumbnail_as_rgba(b"not a valid image").unwrap_err();
     }
 }

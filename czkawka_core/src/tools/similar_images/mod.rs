@@ -231,16 +231,24 @@ impl SimilarImages {
     }
 }
 
+fn safe_hamming_distance(a: &[u8], b: &[u8]) -> u32 {
+    if a.len() == b.len() {
+        hamming_bitwise_fast(a, b)
+    } else {
+        u32::MAX
+    }
+}
+
 pub fn min_symmetric_hash_distance(a_hashes: &[Vec<u8>], b_hashes: &[Vec<u8>]) -> u32 {
     let (Some(a_primary), Some(b_primary)) = (a_hashes.first(), b_hashes.first()) else {
         return u32::MAX;
     };
-    let mut best = hamming_bitwise_fast(a_primary, b_primary);
+    let mut best = safe_hamming_distance(a_primary, b_primary);
     for bh in b_hashes.iter().skip(1) {
-        best = best.min(hamming_bitwise_fast(a_primary, bh));
+        best = best.min(safe_hamming_distance(a_primary, bh));
     }
     for ah in a_hashes.iter().skip(1) {
-        best = best.min(hamming_bitwise_fast(ah, b_primary));
+        best = best.min(safe_hamming_distance(ah, b_primary));
     }
     best
 }

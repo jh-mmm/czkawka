@@ -95,15 +95,26 @@ fn set_tool_model(weak: Weak<MainWindow>, items: Vec<FileItem>, setter: fn(&Main
     .expect("Failed to invoke progress update in event loop");
 }
 
-fn collect_group_window_tasks(win: &MainWindow, start_group: usize, end_group_inclusive: usize) -> Vec<ThumbTask> {
+fn thumb_manager_slot() -> &'static Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>> {
+    static SLOT: std::sync::OnceLock<Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Arc::new(std::sync::Mutex::new(None)))
+}
+
+fn collect_group_window_tasks_prioritized(
+    win: &MainWindow,
+    target_group: usize,
+    before: usize,
+    after: usize,
+) -> Vec<ThumbTask> {
     let groups = win.get_similar_images_groups();
     let count = groups.row_count();
-    if count == 0 || start_group >= count {
+    if count == 0 || target_group >= count {
         return Vec::new();
     }
-    let last = end_group_inclusive.min(count - 1);
+    let start = target_group.saturating_sub(before);
+    let end = target_group.saturating_add(after).min(count - 1);
     let mut tasks = Vec::new();
-    for gi in start_group..=last {
+    let mut push_group = |gi: usize| {
         if let Some(group) = groups.row_data(gi) {
             for ii in 0..group.items.row_count() {
                 if let Some(item) = group.items.row_data(ii) {
@@ -115,8 +126,25 @@ fn collect_group_window_tasks(win: &MainWindow, start_group: usize, end_group_in
                 }
             }
         }
+    };
+    // `ThumbnailManager::request_tasks` pushes in reverse onto a LIFO queue, so
+    // pushing `target_group` first guarantees it is decoded before its neighbors.
+    push_group(target_group);
+    for gi in (target_group + 1)..=end {
+        push_group(gi);
+    }
+    for gi in (start..target_group).rev() {
+        push_group(gi);
     }
     tasks
+}
+
+pub(crate) fn request_group_thumbs(win: &MainWindow, target_group: usize, before: usize, after: usize) {
+    let mgr = thumb_manager_slot().lock().ok().and_then(|g| g.clone());
+    if let Some(mgr) = mgr {
+        let tasks = collect_group_window_tasks_prioritized(win, target_group, before, after);
+        mgr.request_tasks(tasks);
+    }
 }
 
 struct GuiHandler {
@@ -178,7 +206,7 @@ impl ScanResultHandler for GuiHandler {
                         }
                         if group_count > 0 {
                             let mgr = ThumbnailManager::start(id, thumb_tx);
-                            let initial_tasks = collect_group_window_tasks(&win, 0, 8);
+                            let initial_tasks = collect_group_window_tasks_prioritized(&win, 0, 0, 8);
                             mgr.request_tasks(initial_tasks);
                             *guard = Some(mgr);
                         }
@@ -264,10 +292,12 @@ fn run_app_inner(
 ) {
     std::thread::spawn(crate::thumbnail_loader::cleanup_old_thumbnails);
 
+    let loaded_settings = load_settings();
+    let active_language = crate::localizer_cedinia::apply_language_preference(&loaded_settings.language);
+    crate::bundled_font::register(&active_language);
+
     let window = MainWindow::new().expect("Failed to create MainWindow");
 
-    let loaded_settings = load_settings();
-    crate::localizer_cedinia::apply_language_preference(&loaded_settings.language);
     apply_settings_to_gui(&window, &loaded_settings);
 
     #[cfg(target_os = "android")]
@@ -326,7 +356,7 @@ fn run_app_inner(
     let scan_gen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
 
     let (thumb_tx, thumb_rx) = std::sync::mpsc::sync_channel::<crate::thumbnail_loader::ThumbnailResult>(32);
-    let thumb_manager: Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>> = Arc::new(std::sync::Mutex::new(None));
+    let thumb_manager: Arc<std::sync::Mutex<Option<Arc<ThumbnailManager>>>> = Arc::clone(thumb_manager_slot());
     let placeholder: Rc<std::cell::OnceCell<slint::Image>> = Rc::new(std::cell::OnceCell::new());
 
     let handler = GuiHandler {
@@ -368,7 +398,6 @@ fn run_app_inner(
     );
     {
         let weak_vis = window.as_weak();
-        let mgr_vis = Arc::clone(&thumb_manager);
         window.global::<AppState>().on_gallery_request_group_thumbs(move |group_idx| {
             let Some(win) = weak_vis.upgrade() else {
                 return;
@@ -376,13 +405,7 @@ fn run_app_inner(
             let Ok(gi) = usize::try_from(group_idx) else {
                 return;
             };
-            let mgr = mgr_vis.lock().ok().and_then(|g| g.clone());
-            if let Some(mgr) = mgr {
-                let start = gi.saturating_sub(2);
-                let end = gi.saturating_add(5);
-                let tasks = collect_group_window_tasks(&win, start, end);
-                mgr.request_tasks(tasks);
-            }
+            request_group_thumbs(&win, gi, 2, 5);
         });
     }
     wire_permission(&window);
@@ -550,6 +573,12 @@ fn run_app_inner(
     });
 
     window.run().expect("Failed to run MainWindow");
+
+    if let Ok(mut guard) = thumb_manager.lock()
+        && let Some(mgr) = guard.take()
+    {
+        mgr.cancel();
+    }
 
     let current_settings = collect_settings_from_gui(&window);
     save_settings(&current_settings);

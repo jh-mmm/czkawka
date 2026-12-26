@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -19,6 +19,8 @@ use crate::{
     callbacks::selection_ops::full_path_of,
     common::IntDataSimilarImages,
 };
+
+const COMPARE_PREVIEW_MAX_DIM: u32 = 1600;
 
 struct CachedCompareSide {
     path: String,
@@ -41,6 +43,12 @@ fn store_side_cache(slot: &Mutex<Option<CachedCompareSide>>, path: &str, raw: &R
     }
 }
 
+fn side_cache_matches(slot: &Mutex<Option<CachedCompareSide>>, path: &str) -> bool {
+    slot.lock()
+        .ok()
+        .is_some_and(|guard| guard.as_ref().is_some_and(|c| c.path == path))
+}
+
 fn load_cached_side(slot: &Mutex<Option<CachedCompareSide>>, path: &str) -> Option<RawPixels> {
     let guard = slot.lock().ok()?;
     let cached = guard.as_ref()?;
@@ -53,6 +61,249 @@ fn load_cached_side(slot: &Mutex<Option<CachedCompareSide>>, path: &str) -> Opti
     } else {
         None
     }
+}
+
+struct CompareOpenJob {
+    left_path: String,
+    right_path: String,
+    same_path: bool,
+    left_idx: i32,
+    right_idx: i32,
+    load_total: i32,
+    cancel: Arc<AtomicBool>,
+    open_gen_counter: Arc<AtomicU64>,
+    open_gen_val: u64,
+    weak: slint::Weak<MainWindow>,
+}
+
+struct CompareSideJob {
+    is_left: bool,
+    path: String,
+    gen_counter: Arc<AtomicU64>,
+    gen_val: u64,
+    weak: slint::Weak<MainWindow>,
+}
+
+struct CompareDiffJob {
+    left_path: String,
+    right_path: String,
+    gen_counter: Arc<AtomicU64>,
+    gen_val: u64,
+    weak: slint::Weak<MainWindow>,
+}
+
+#[derive(Default)]
+struct CompareWorkerQueue {
+    open: Option<CompareOpenJob>,
+    left: Option<CompareSideJob>,
+    right: Option<CompareSideJob>,
+    diff: Option<CompareDiffJob>,
+}
+
+struct CompareWorker {
+    queue: Mutex<CompareWorkerQueue>,
+    cvar: Condvar,
+}
+
+enum CompareTask {
+    Open(CompareOpenJob),
+    Side(CompareSideJob),
+    Diff(CompareDiffJob),
+}
+
+fn compare_worker() -> &'static Arc<CompareWorker> {
+    static WORKER: OnceLock<Arc<CompareWorker>> = OnceLock::new();
+    WORKER.get_or_init(|| {
+        let worker = Arc::new(CompareWorker {
+            queue: Mutex::new(CompareWorkerQueue::default()),
+            cvar: Condvar::new(),
+        });
+        let w = Arc::clone(&worker);
+        thread::spawn(move || {
+            loop {
+                let task = {
+                    let Ok(mut q) = w.queue.lock() else {
+                        return;
+                    };
+                    loop {
+                        if let Some(job) = q.open.take() {
+                            break CompareTask::Open(job);
+                        }
+                        if let Some(job) = q.left.take() {
+                            break CompareTask::Side(job);
+                        }
+                        if let Some(job) = q.right.take() {
+                            break CompareTask::Side(job);
+                        }
+                        if let Some(job) = q.diff.take() {
+                            break CompareTask::Diff(job);
+                        }
+                        q = match w.cvar.wait(q) {
+                            Ok(guard) => guard,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                match task {
+                    CompareTask::Open(job) => run_open_job(job),
+                    CompareTask::Side(job) => run_side_job(job),
+                    CompareTask::Diff(job) => run_diff_job(job),
+                }
+            }
+        });
+        worker
+    })
+}
+
+fn run_side_job(job: CompareSideJob) {
+    if job.gen_counter.load(Ordering::Relaxed) != job.gen_val {
+        return;
+    }
+    let raw = load_raw_image(&job.path, COMPARE_PREVIEW_MAX_DIM, COMPARE_PREVIEW_MAX_DIM);
+    if job.gen_counter.load(Ordering::Relaxed) != job.gen_val {
+        return;
+    }
+    let _ = job.weak.upgrade_in_event_loop(move |app| {
+        if job.gen_counter.load(Ordering::Relaxed) == job.gen_val {
+            if let Some(raw) = raw {
+                let cache = if job.is_left { &LEFT_CACHE } else { &RIGHT_CACHE };
+                store_side_cache(cache, &job.path, &raw);
+                let img = raw.into_slint_image();
+                if img.size().width > 0 {
+                    let st = app.global::<AppState>();
+                    if job.is_left {
+                        st.set_compare_left_image(img);
+                    } else {
+                        st.set_compare_right_image(img);
+                    }
+                }
+            }
+            if app.global::<AppState>().get_compare_diff_active() {
+                trigger_diff_compute(&app);
+            }
+        }
+    });
+}
+
+fn run_diff_job(job: CompareDiffJob) {
+    if job.gen_counter.load(Ordering::Relaxed) != job.gen_val {
+        return;
+    }
+    let diff = compute_diff_image(&job.left_path, &job.right_path);
+    if job.gen_counter.load(Ordering::Relaxed) != job.gen_val {
+        return;
+    }
+    let _ = job.weak.upgrade_in_event_loop(move |app| {
+        if job.gen_counter.load(Ordering::Relaxed) != job.gen_val {
+            return;
+        }
+        let st = app.global::<AppState>();
+        if let Some(raw) = diff {
+            let img = raw.into_slint_image();
+            if img.size().width > 0 {
+                st.set_compare_diff_image(img);
+                st.set_compare_diff_failed(false);
+            } else {
+                st.set_compare_diff_failed(true);
+            }
+        } else {
+            st.set_compare_diff_failed(true);
+        }
+    });
+}
+
+fn run_open_job(job: CompareOpenJob) {
+    let CompareOpenJob {
+        left_path,
+        right_path,
+        same_path,
+        left_idx,
+        right_idx,
+        load_total,
+        cancel,
+        open_gen_counter,
+        open_gen_val,
+        weak,
+    } = job;
+    if cancel.load(Ordering::Relaxed) {
+        if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
+            let gen_check = Arc::clone(&open_gen_counter);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if gen_check.load(Ordering::Relaxed) == open_gen_val {
+                    close_compare(&app);
+                }
+            });
+        }
+        return;
+    }
+
+    let left_full = load_raw_image(&left_path, COMPARE_PREVIEW_MAX_DIM, COMPARE_PREVIEW_MAX_DIM);
+    if !cancel.load(Ordering::Relaxed) && open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
+        if let Some(ref r) = left_full {
+            store_side_cache(&LEFT_CACHE, &left_path, r);
+        }
+        let gen_for_progress = Arc::clone(&open_gen_counter);
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if gen_for_progress.load(Ordering::Relaxed) == open_gen_val {
+                app.global::<AppState>().set_compare_loading_current(1);
+            }
+        });
+    }
+
+    let right_full = if same_path || cancel.load(Ordering::Relaxed) {
+        left_full.as_ref().map(|r| RawPixels {
+            data: Arc::clone(&r.data),
+            width: r.width,
+            height: r.height,
+        })
+    } else {
+        load_raw_image(&right_path, COMPARE_PREVIEW_MAX_DIM, COMPARE_PREVIEW_MAX_DIM)
+    };
+    if !cancel.load(Ordering::Relaxed)
+        && open_gen_counter.load(Ordering::Relaxed) == open_gen_val
+        && let Some(ref r) = right_full
+    {
+        store_side_cache(&RIGHT_CACHE, &right_path, r);
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
+            let gen_check = Arc::clone(&open_gen_counter);
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                if gen_check.load(Ordering::Relaxed) == open_gen_val {
+                    close_compare(&app);
+                }
+            });
+        }
+        return;
+    }
+
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        if open_gen_counter.load(Ordering::Relaxed) != open_gen_val {
+            return;
+        }
+        let state = app.global::<AppState>();
+        let left_img = left_full
+            .map(RawPixels::into_slint_image)
+            .filter(|img| img.size().width > 0)
+            .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, left_idx));
+        let right_img = if same_path {
+            left_img.clone()
+        } else {
+            right_full
+                .map(RawPixels::into_slint_image)
+                .filter(|img| img.size().width > 0)
+                .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, right_idx))
+        };
+        state.set_compare_left_image(left_img);
+        state.set_compare_right_image(right_img);
+        state.set_compare_loading_current(load_total);
+        state.set_compare_loading(false);
+        state.set_compare_cancelling(false);
+        if state.get_compare_diff_active() {
+            trigger_diff_compute(&app);
+        }
+    });
 }
 
 fn clear_side_caches() {
@@ -310,10 +561,10 @@ fn find_best_alignment(left_img: &Image, right_img: &Image) -> D4Transform {
 fn compute_diff_image(left_path: &str, right_path: &str) -> Option<RawPixels> {
     let left = load_cached_side(&LEFT_CACHE, left_path)
         .or_else(|| load_cached_side(&RIGHT_CACHE, left_path))
-        .or_else(|| load_raw_image(left_path, 1200, 900))?;
+        .or_else(|| load_raw_image(left_path, COMPARE_PREVIEW_MAX_DIM, COMPARE_PREVIEW_MAX_DIM))?;
     let right = load_cached_side(&RIGHT_CACHE, right_path)
         .or_else(|| load_cached_side(&LEFT_CACHE, right_path))
-        .or_else(|| load_raw_image(right_path, 1200, 900))?;
+        .or_else(|| load_raw_image(right_path, COMPARE_PREVIEW_MAX_DIM, COMPARE_PREVIEW_MAX_DIM))?;
 
     let (w, h) = (left.width, left.height);
 
@@ -437,6 +688,30 @@ fn wire_compare_close(app: &MainWindow) {
     });
 }
 
+fn enqueue_side_job(weak: slint::Weak<MainWindow>, is_left: bool, path: String) {
+    let (gen_counter, gen_val) = if is_left {
+        next_set_left_gen()
+    } else {
+        next_set_right_gen()
+    };
+    let worker = compare_worker();
+    if let Ok(mut q) = worker.queue.lock() {
+        let job = CompareSideJob {
+            is_left,
+            path,
+            gen_counter,
+            gen_val,
+            weak,
+        };
+        if is_left {
+            q.left = Some(job);
+        } else {
+            q.right = Some(job);
+        }
+        worker.cvar.notify_one();
+    }
+}
+
 fn wire_compare_set_left(app: &MainWindow) {
     let weak = app.as_weak();
     app.global::<AppState>().on_compare_set_left(move |compare_idx| {
@@ -465,28 +740,7 @@ fn wire_compare_set_left(app: &MainWindow) {
         state.set_compare_diff_image(slint::Image::default());
         state.set_compare_diff_failed(false);
 
-        let (gen_counter, gen_val) = next_set_left_gen();
-        let weak2 = weak.clone();
-        thread::spawn(move || {
-            let raw = load_raw_image(&path, 1200, 900);
-            if gen_counter.load(Ordering::Relaxed) != gen_val {
-                return;
-            }
-            let _ = weak2.upgrade_in_event_loop(move |app| {
-                if gen_counter.load(Ordering::Relaxed) == gen_val {
-                    if let Some(raw) = raw {
-                        store_side_cache(&LEFT_CACHE, &path, &raw);
-                        let img = raw.into_slint_image();
-                        if img.size().width > 0 {
-                            app.global::<AppState>().set_compare_left_image(img);
-                        }
-                    }
-                    if app.global::<AppState>().get_compare_diff_active() {
-                        trigger_diff_compute(&app);
-                    }
-                }
-            });
-        });
+        enqueue_side_job(weak.clone(), true, path);
     });
 }
 
@@ -518,28 +772,7 @@ fn wire_compare_set_right(app: &MainWindow) {
         state.set_compare_diff_image(slint::Image::default());
         state.set_compare_diff_failed(false);
 
-        let (gen_counter, gen_val) = next_set_right_gen();
-        let weak2 = weak.clone();
-        thread::spawn(move || {
-            let raw = load_raw_image(&path, 1200, 900);
-            if gen_counter.load(Ordering::Relaxed) != gen_val {
-                return;
-            }
-            let _ = weak2.upgrade_in_event_loop(move |app| {
-                if gen_counter.load(Ordering::Relaxed) == gen_val {
-                    if let Some(raw) = raw {
-                        store_side_cache(&RIGHT_CACHE, &path, &raw);
-                        let img = raw.into_slint_image();
-                        if img.size().width > 0 {
-                            app.global::<AppState>().set_compare_right_image(img);
-                        }
-                    }
-                    if app.global::<AppState>().get_compare_diff_active() {
-                        trigger_diff_compute(&app);
-                    }
-                }
-            });
-        });
+        enqueue_side_job(weak.clone(), false, path);
     });
 }
 
@@ -663,7 +896,28 @@ fn wire_compare_swap(app: &MainWindow) {
         state.set_compare_right_image(li_img);
         state.set_compare_diff_image(slint::Image::default());
         state.set_compare_diff_failed(false);
-        if state.get_compare_diff_active() && !state.get_compare_loading() {
+
+        let mut re_enqueued = false;
+        if !state.get_compare_loading() {
+            let images = state.get_compare_images();
+            let new_left_path = usize::try_from(ri)
+                .ok()
+                .and_then(|i| images.row_data(i))
+                .map_or_default(|d| d.path.to_string());
+            let new_right_path = usize::try_from(li)
+                .ok()
+                .and_then(|i| images.row_data(i))
+                .map_or_default(|d| d.path.to_string());
+            if !new_left_path.is_empty() && !side_cache_matches(&LEFT_CACHE, &new_left_path) {
+                re_enqueued = true;
+                enqueue_side_job(weak.clone(), true, new_left_path);
+            }
+            if !new_right_path.is_empty() && !side_cache_matches(&RIGHT_CACHE, &new_right_path) {
+                re_enqueued = true;
+                enqueue_side_job(weak.clone(), false, new_right_path);
+            }
+        }
+        if state.get_compare_diff_active() && !state.get_compare_loading() && !re_enqueued {
             trigger_diff_compute(&app);
         }
     });
@@ -702,31 +956,17 @@ fn trigger_diff_compute(app: &MainWindow) {
     state.set_compare_diff_image(slint::Image::default());
     state.set_compare_diff_failed(false);
     let (gen_counter, gen_val) = next_diff_gen();
-    let weak2 = app.as_weak();
-
-    thread::spawn(move || {
-        let diff = compute_diff_image(&left_path, &right_path);
-        if gen_counter.load(Ordering::Relaxed) != gen_val {
-            return;
-        }
-        let _ = weak2.upgrade_in_event_loop(move |app| {
-            if gen_counter.load(Ordering::Relaxed) != gen_val {
-                return;
-            }
-            let st = app.global::<AppState>();
-            if let Some(raw) = diff {
-                let img = raw.into_slint_image();
-                if img.size().width > 0 {
-                    st.set_compare_diff_image(img);
-                    st.set_compare_diff_failed(false);
-                } else {
-                    st.set_compare_diff_failed(true);
-                }
-            } else {
-                st.set_compare_diff_failed(true);
-            }
+    let worker = compare_worker();
+    if let Ok(mut q) = worker.queue.lock() {
+        q.diff = Some(CompareDiffJob {
+            left_path,
+            right_path,
+            gen_counter,
+            gen_val,
+            weak: app.as_weak(),
         });
-    });
+        worker.cvar.notify_one();
+    }
 }
 
 fn wire_compare_compute_diff(app: &MainWindow) {
@@ -829,81 +1069,26 @@ pub(crate) fn open_group(app: &MainWindow, group_idx: usize) {
     state.set_compare_loading_total(load_total);
     state.set_compare_visible(true);
 
+    // Ensure strip thumbnails load even when opening groups outside the initial gallery window.
+    crate::app::request_group_thumbs(app, group_idx, 1, 2);
+
     // RawPixels (not slint::Image) crosses the thread boundary - slint::Image isn't Send.
-    let weak = app.as_weak();
-
-    thread::spawn(move || {
-        if cancel.load(Ordering::Relaxed) {
-            if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
-                let _ = weak.upgrade_in_event_loop(|app| close_compare(&app));
-            }
-            return;
-        }
-
-        let left_full = load_raw_image(&left_path, 1200, 900);
-        if !cancel.load(Ordering::Relaxed) && open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
-            if let Some(ref r) = left_full {
-                store_side_cache(&LEFT_CACHE, &left_path, r);
-            }
-            let gen_for_progress = Arc::clone(&open_gen_counter);
-            let _ = weak.upgrade_in_event_loop(move |app| {
-                if gen_for_progress.load(Ordering::Relaxed) == open_gen_val {
-                    app.global::<AppState>().set_compare_loading_current(1);
-                }
-            });
-        }
-
-        let right_full = if same_path || cancel.load(Ordering::Relaxed) {
-            left_full.as_ref().map(|r| RawPixels {
-                data: Arc::clone(&r.data),
-                width: r.width,
-                height: r.height,
-            })
-        } else {
-            load_raw_image(&right_path, 1200, 900)
-        };
-        if !cancel.load(Ordering::Relaxed)
-            && open_gen_counter.load(Ordering::Relaxed) == open_gen_val
-            && let Some(ref r) = right_full
-        {
-            store_side_cache(&RIGHT_CACHE, &right_path, r);
-        }
-
-        if cancel.load(Ordering::Relaxed) {
-            if open_gen_counter.load(Ordering::Relaxed) == open_gen_val {
-                let _ = weak.upgrade_in_event_loop(|app| close_compare(&app));
-            }
-            return;
-        }
-
-        let _ = weak.upgrade_in_event_loop(move |app| {
-            // Stale: a newer open_group call superseded this one; discard results.
-            if open_gen_counter.load(Ordering::Relaxed) != open_gen_val {
-                return;
-            }
-            let state = app.global::<AppState>();
-            let left_img = left_full
-                .map(RawPixels::into_slint_image)
-                .filter(|img| img.size().width > 0)
-                .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, left_idx));
-            let right_img = if same_path {
-                left_img.clone()
-            } else {
-                right_full
-                    .map(RawPixels::into_slint_image)
-                    .filter(|img| img.size().width > 0)
-                    .unwrap_or_else(|| fallback_thumbnail_for_idx(&state, right_idx))
-            };
-            state.set_compare_left_image(left_img);
-            state.set_compare_right_image(right_img);
-            state.set_compare_loading_current(load_total);
-            state.set_compare_loading(false);
-            state.set_compare_cancelling(false);
-            if state.get_compare_diff_active() {
-                trigger_diff_compute(&app);
-            }
+    let worker = compare_worker();
+    if let Ok(mut q) = worker.queue.lock() {
+        q.open = Some(CompareOpenJob {
+            left_path,
+            right_path,
+            same_path,
+            left_idx,
+            right_idx,
+            load_total,
+            cancel,
+            open_gen_counter,
+            open_gen_val,
+            weak: app.as_weak(),
         });
-    });
+        worker.cvar.notify_one();
+    }
 }
 
 fn update_compare_checked(images_model: &ModelRc<CompareImageData>, compare_idx: usize, new_checked: bool) {
