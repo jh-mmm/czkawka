@@ -13,7 +13,7 @@ set -euo pipefail
 APK_DIR="${1:?Usage: $0 <apk_dir> <keystore_path> <keystore_pass> [target_sdk]}"
 KEYSTORE_PATH="${2:?Usage: $0 <apk_dir> <keystore_path> <keystore_pass> [target_sdk]}"
 KEYSTORE_PASS="${3:?Usage: $0 <apk_dir> <keystore_path> <keystore_pass> [target_sdk]}"
-TARGET_SDK="${4:-35}"
+TARGET_SDK="${4:-36}"
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"

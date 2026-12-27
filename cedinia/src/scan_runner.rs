@@ -492,13 +492,11 @@ pub(crate) fn fmt_size(bytes: u64) -> String {
 }
 
 pub(crate) fn fmt_date(unix_secs: u64) -> String {
-    use chrono::{Local, TimeZone, Utc};
-    let dt_local = Utc
-        .timestamp_opt(unix_secs as i64, 0)
-        .single()
-        .unwrap_or_default()
-        .with_timezone(&Local);
-    dt_local.format("%Y-%m-%d %H:%M").to_string()
+    use jiff::{Timestamp, tz::TimeZone};
+    let dt_local = Timestamp::from_second(unix_secs as i64)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(TimeZone::system());
+    dt_local.strftime("%Y-%m-%d %H:%M").to_string()
 }
 
 pub(crate) fn size_to_hi_lo(size: u64) -> (i32, i32) {

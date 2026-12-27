@@ -2,15 +2,15 @@ use std::{
     env, fs,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
-use directories_next::ProjectDirs;
+use directories::ProjectDirs;
 use log::{info, warn};
-use once_cell::sync::OnceCell;
 
 use crate::flc;
 
-static CONFIG_CACHE_PATH: OnceCell<Option<ConfigCachePath>> = OnceCell::new();
+static CONFIG_CACHE_PATH: OnceLock<Option<ConfigCachePath>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct ConfigCachePath {

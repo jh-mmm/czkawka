@@ -17,12 +17,12 @@ plugins {
 
 android {
     namespace = "io.github.qarmin.cedinia"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.qarmin.cedinia"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Increment versionCode for every Play Store upload.
         versionCode = 2
         versionName = "12.0.2"

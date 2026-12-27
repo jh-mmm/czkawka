@@ -635,7 +635,7 @@ impl log::Log for DualLogger {
             && let Some(f) = guard.as_mut()
         {
             use std::io::Write;
-            let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+            let ts = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f");
             let _ = writeln!(f, "{ts} {:<5} [{}] {}", record.level(), record.target(), record.args());
         }
     }

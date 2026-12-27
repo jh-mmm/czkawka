@@ -289,9 +289,20 @@ impl BrokenFiles {
     fn check_broken_font(mut file_entry: BrokenEntry) -> Option<BrokenEntry> {
         match std::fs::read(&file_entry.path) {
             Ok(data) => {
-                let error = match ttf_parser::Face::parse(&data, 0) {
+                let error = match skrifa::FontRef::from_index(&data, 0) {
+                    Ok(font) => {
+                        use skrifa::raw::TableProvider;
+                        if let Err(e) = font.head().and_then(|_| font.maxp()) {
+                            Some(normalize_error_string(&format!("{e:?}")))
+                        } else {
+                            font.table_directory().table_records().iter().find_map(|rec| {
+                                let end = u64::from(rec.offset()) + u64::from(rec.length());
+                                (end > data.len() as u64)
+                                    .then(|| normalize_error_string(&format!("Table {} out of bounds", rec.tag.get())))
+                            })
+                        }
+                    }
                     Err(e) => Some(normalize_error_string(&format!("{e:?}"))),
-                    Ok(_) => None,
                 };
                 file_entry.errors.insert(CheckedTypesSingle::Font, error);
                 Some(file_entry)

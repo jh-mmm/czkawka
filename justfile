@@ -62,7 +62,7 @@ doctor:
     warn "keytool (gen_keystores)"               "comes with the JDK" bash -c "command -v keytool"
     warn "ANDROID_HOME is a directory"           "export ANDROID_HOME=\$HOME/android-sdk, see cedinia/TMP_INSTALL.md" bash -c '[ -d "${ANDROID_HOME:-}" ]'
     warn "ANDROID_NDK_HOME is a directory"       "export ANDROID_NDK_HOME=\$ANDROID_HOME/ndk/30.0.16248370" bash -c '[ -d "${ANDROID_NDK_HOME:-}" ]'
-    warn "SDK platform + build-tools"            "sdkmanager \"platforms;android-35\" \"build-tools;35.0.0\"" bash -c '[ -d "${ANDROID_HOME:-}/platforms" ] && [ -d "${ANDROID_HOME:-}/build-tools" ]'
+    warn "SDK platform + build-tools"            "sdkmanager \"platforms;android-36\" \"build-tools;36.0.0\"" bash -c '[ -d "${ANDROID_HOME:-}/platforms" ] && [ -d "${ANDROID_HOME:-}/build-tools" ]'
     warn "adb (install/run)"                     "sdkmanager platform-tools, add it to PATH" adb --version
     warn "keystore_pass file"                    "echo -n 123456 > keystore_pass (git-ignored)" test -f keystore_pass
     warn "keystores in cedinia/android/keystore" "just gen_keystores" bash -c "test -f cedinia/android/keystore/debug.keystore && test -f cedinia/android/keystore/release.keystore"
@@ -80,7 +80,7 @@ setup_android:
     set -euo pipefail
     SDK="${ANDROID_HOME:-$HOME/android-sdk}"
     NDK_VERSION="30.0.16248370"
-    CMDLINE_TOOLS_ZIP="commandlinetools-linux-11076708_latest.zip"
+    CMDLINE_TOOLS_ZIP="commandlinetools-linux-17093898_latest.zip"
 
     cargo apk --help >/dev/null 2>&1 || cargo install cargo-apk --locked
     rustup target add aarch64-linux-android
@@ -103,7 +103,7 @@ setup_android:
 
     SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
     yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
-    "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION"
+    "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
 
     [ -f keystore_pass ] || printf '123456' > keystore_pass
     just gen_keystores
@@ -157,7 +157,7 @@ android_build:
     trap 'sed -i "s|$PASS|TO_REPLACE_KEYSTORE_PASSWORD|g" cedinia/Cargo.toml' EXIT
 
     cargo apk build -p cedinia --lib
-    bash misc/enable_predictive_back_apk.sh target/debug/apk {{keystore_dir}}/debug.keystore "$PASS" 35
+    bash misc/enable_predictive_back_apk.sh target/debug/apk {{keystore_dir}}/debug.keystore "$PASS" 36
 
 [group('android')]
 android_build_release:
@@ -168,7 +168,7 @@ android_build_release:
     trap 'sed -i "s|$PASS|TO_REPLACE_KEYSTORE_PASSWORD|g" cedinia/Cargo.toml' EXIT
 
     cargo apk build -p cedinia --lib --release
-    bash misc/enable_predictive_back_apk.sh target/release/apk {{keystore_dir}}/release.keystore "$PASS" 35
+    bash misc/enable_predictive_back_apk.sh target/release/apk {{keystore_dir}}/release.keystore "$PASS" 36
 
 [group('android')]
 android_install:

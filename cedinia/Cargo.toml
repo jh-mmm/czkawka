@@ -20,7 +20,7 @@ czkawka_core = { version = "12.0.2", path = "../czkawka_core" }
 crossbeam-channel = "0.5"
 log = "0.4"
 humansize = "2.1"
-chrono = "0.4"
+jiff = "1.1"
 serde = "1.0"
 serde_json = "1.0"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
@@ -41,7 +41,7 @@ slint = { version = "1.19.1", default-features = false, features = [
 ] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 # jni-high replaces all raw JNI usage in cedinia (file_picker_android.rs, notifications.rs, lib.rs)
-jni-high = { version = "0.2.0", features = ["native-activity"] }
+jni-high = { version = "0.3.0", features = ["native-activity"] }
 # Log to Android logcat
 android_logger = "0.15.1"
 
@@ -88,7 +88,7 @@ resources = "res"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
-target_sdk_version = 35
+target_sdk_version = 36
 
 [package.metadata.android.application]
 label = "@string/app_name"
