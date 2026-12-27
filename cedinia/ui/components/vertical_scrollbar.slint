@@ -1,0 +1,198 @@
+import { CediniaColors } from "../globals/colors.slint";
+
+// HyperOS/MIUIX-style draggable vertical overlay scrollbar designed to sit inside
+// the right-hand gutter reserved by gallery/list cards (matching upstream LIST_GUTTER = 12px).
+export component VerticalScrollbar inherits Rectangle {
+    in property <length> viewport_height: 0px;
+    in property <length> content_height: 0px;
+    in property <length> content_y: 0px; // Negative when scrolled down: [-(content_height - viewport_height), 0px]
+    in property <length> top_inset: 6px;
+    in property <length> bottom_inset: 82px;
+    in property <length> gutter_width: 12px;
+    in property <bool>   enabled: true;
+    in property <bool>   scrolling: false;
+
+    callback scroll_to_y(length);
+    callback drag_started();
+    callback drag_ended();
+
+    property <length> max_scroll: max(0px, root.content_height - root.viewport_height);
+    property <bool>   is_scrollable: root.max_scroll > 1px && root.viewport_height > 0px;
+    property <length> track_h: max(0px, root.height - root.top_inset - root.bottom_inset);
+    property <length> min_thumb_h: min(40px, root.track_h);
+    property <length> raw_thumb_h: root.content_height > 0px
+        ? root.track_h * (root.viewport_height / root.content_height)
+        : root.track_h;
+    property <length> thumb_h: Math.clamp(root.raw_thumb_h, root.min_thumb_h, root.track_h);
+    property <length> thumb_range: max(0px, root.track_h - root.thumb_h);
+    property <float>  scroll_ratio: root.max_scroll > 0px
+        ? Math.clamp(-root.content_y / root.max_scroll, 0.0, 1.0)
+        : 0.0;
+    property <length> thumb_top: root.scroll_ratio * root.thumb_range;
+
+    property <bool>   _dragging: false;
+    property <bool>   _scroll_active: false;
+    property <length> _drag_grab_offset: 0px;
+    property <length> _new_thumb_top: 0px;
+    property <float>  _new_ratio: 0.0;
+
+    property <bool> _is_highlighted: root._dragging || root._scroll_active || root.scrolling || sb_ta.has-hover;
+
+    property <bool> _scrolling_watch: root.scrolling;
+    changed _scrolling_watch => {
+        if (root.scrolling) {
+            root._scroll_active = true;
+            idle_timer.running = false;
+        } else if (root.is_scrollable) {
+            root._scroll_active = true;
+            idle_timer.running = true;
+            idle_timer.restart();
+        }
+    }
+
+    property <length> _y_watch: root.content_y;
+    changed _y_watch => {
+        if (root.is_scrollable && !root._dragging) {
+            root._scroll_active = true;
+            idle_timer.running = true;
+            idle_timer.restart();
+        }
+    }
+
+    property <bool> _scrollable_watch: root.is_scrollable;
+    changed _scrollable_watch => {
+        if (!root.is_scrollable) {
+            idle_timer.running = false;
+            root._scroll_active = false;
+            if (root._dragging) {
+                root._dragging = false;
+                root.drag_ended();
+            }
+        }
+    }
+
+    property <bool> _enabled_watch: root.enabled;
+    changed _enabled_watch => {
+        if (!root.enabled && root._dragging) {
+            root._dragging = false;
+            root.drag_ended();
+        }
+    }
+
+    // 20px touch target stays clear of card header action buttons (24px from right edge)
+    // while keeping the thumb easy to grab along the right gutter.
+    width: 20px;
+    background: transparent;
+    visible: root.is_scrollable && root.track_h > 0px;
+
+    idle_timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root._scroll_active = false;
+        }
+    }
+
+    // Subtle pill track revealed while scrolling, hovering, or dragging.
+    Rectangle {
+        x: parent.width - root.gutter_width / 2 - self.width / 2;
+        y: root.top_inset;
+        width: 6px;
+        height: root.track_h;
+        border-radius: self.width / 2;
+        background: root._dragging
+            ? CediniaColors.text_secondary.with-alpha(0.18)
+            : CediniaColors.text_secondary.with-alpha(0.10);
+        opacity: root._is_highlighted ? 1.0 : 0.0;
+        animate opacity { duration: 150ms; }
+        animate background { duration: 140ms; }
+    }
+
+    // Rounded pill thumb centered in the right gutter.
+    Rectangle {
+        x: parent.width - root.gutter_width / 2 - self.width / 2;
+        y: root.top_inset + root.thumb_top;
+        width: root._dragging ? 6px : (root._is_highlighted ? 5px : 4px);
+        height: root.thumb_h;
+        border-radius: self.width / 2;
+        background: root._dragging
+            ? CediniaColors.accent
+            : root._is_highlighted
+                ? CediniaColors.text_secondary.with-alpha(0.68)
+                : CediniaColors.text_secondary.with-alpha(0.38);
+        animate width { duration: 120ms; }
+        animate background { duration: 140ms; }
+    }
+
+    sb_ta := TouchArea {
+        x: 0px;
+        y: root.top_inset;
+        width: parent.width;
+        height: root.track_h;
+        enabled: root.enabled && root.is_scrollable && root.track_h > 0px;
+
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                if (!root.is_scrollable || !root.enabled) {
+                    return;
+                }
+                root._dragging = true;
+                root._scroll_active = true;
+                idle_timer.running = false;
+                root.drag_started();
+
+                if (self.mouse-y >= root.thumb_top - 8px
+                    && self.mouse-y <= root.thumb_top + root.thumb_h + 8px) {
+                    root._drag_grab_offset = Math.clamp(
+                        self.mouse-y - root.thumb_top,
+                        0px,
+                        root.thumb_h
+                    );
+                } else {
+                    root._drag_grab_offset = root.thumb_h / 2;
+                    if (root.thumb_range > 0px) {
+                        root._new_thumb_top = Math.clamp(
+                            self.mouse-y - root._drag_grab_offset,
+                            0px,
+                            root.thumb_range
+                        );
+                        root._new_ratio = root._new_thumb_top / root.thumb_range;
+                        root.scroll_to_y(-root._new_ratio * root.max_scroll);
+                    }
+                }
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (root._dragging) {
+                    root._dragging = false;
+                    idle_timer.running = true;
+                    idle_timer.restart();
+                    root.drag_ended();
+                }
+            } else if (e.kind == PointerEventKind.cancel) {
+                if (root._dragging) {
+                    root._dragging = false;
+                    idle_timer.running = true;
+                    idle_timer.restart();
+                    root.drag_ended();
+                }
+            }
+        }
+
+        moved => {
+            if (!root._dragging || root.thumb_range <= 0px) {
+                return;
+            }
+            root._new_thumb_top = Math.clamp(
+                self.mouse-y - root._drag_grab_offset,
+                0px,
+                root.thumb_range
+            );
+            root._new_ratio = root._new_thumb_top / root.thumb_range;
+            root.scroll_to_y(-root._new_ratio * root.max_scroll);
+        }
+
+        scroll-event(e) => {
+            return EventResult.reject;
+        }
+    }
+}

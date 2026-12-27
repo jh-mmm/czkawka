@@ -12,6 +12,7 @@ import { EmptyState } from "../components/empty_state.slint";
 import { PermissionWarningCard } from "../components/permission_warning_card.slint";
 import { SelectionMenuSheet } from "../components/selection_menu_sheet.slint";
 import { DeselectionMenuSheet } from "../components/deselection_menu_sheet.slint";
+import { VerticalScrollbar } from "../components/vertical_scrollbar.slint";
 import { Translations } from "../globals/translations.slint";
 
 component GroupThumbTrigger inherits Rectangle {
@@ -354,22 +355,34 @@ component GalleryImageStrip inherits Rectangle {
         : 0px;
     property <length> min_x: min(0px, root.width - root.content_w);
     property <length> scroll_x: 0px;
-    property <int> first_vis_item: max(0, Math.floor(-root.scroll_x / max(1px, root.cell_stride)) - 1);
+    property <length> effective_scroll_x: root._h_flinging
+        ? Math.clamp(
+            root._h_fling_x0 + (root._h_fling_v0 * (1.0 - Math.exp(-5.5 * max(0.0, (animation-tick() - root._h_fling_t0) / 1000ms))) / 5.5) * 1px,
+            root.min_x,
+            0px
+        )
+        : root.scroll_x;
+    property <int> first_vis_item: max(0, Math.floor(-root.effective_scroll_x / max(1px, root.cell_stride)) - 1);
 
     changed group_idx => {
-        h_fling_timer.running = false;
-        root._h_fling_v = 0.0;
+        h_fling_end_timer.running = false;
+        root._h_flinging = false;
+        root._h_fling_v0 = 0.0;
         root.scroll_x = 0px;
     }
 
     changed first_item_path => {
-        h_fling_timer.running = false;
-        root._h_fling_v = 0.0;
+        h_fling_end_timer.running = false;
+        root._h_flinging = false;
+        root._h_fling_v0 = 0.0;
         root.scroll_x = 0px;
     }
 
     property <length> _min_x_watch: root.min_x;
     changed _min_x_watch => {
+        if (root._h_flinging) {
+            root.stop_h_fling();
+        }
         root.scroll_x = Math.clamp(root.scroll_x, root.min_x, 0px);
     }
 
@@ -399,12 +412,16 @@ component GalleryImageStrip inherits Rectangle {
     property <duration> _now_tick: 0ms;
     property <float>    _dt_ms: 0.0;
 
-    // Horizontal inertial fling state
-    property <float>    _h_fling_v: 0.0;
-    property <duration> _h_fling_tick: 0ms;
-    property <float>    _fling_dt_s: 0.0;
-    property <float>    _fling_factor: 0.0;
-    property <length>   _fling_next_x: 0px;
+    // Horizontal inertial fling state (VSync-driven closed-form animation-tick())
+    property <bool>     _h_flinging: false;
+    property <length>   _h_fling_x0: 0px;
+    property <float>    _h_fling_v0: 0.0;
+    property <duration> _h_fling_t0: 0ms;
+    property <duration> _h_fling_duration: 16ms;
+    property <float>    _h_stop_s: 0.0;
+    property <float>    _h_dist: 0.0;
+    property <float>    _h_max_dist: 0.0;
+    property <float>    _h_hit_s: 0.0;
 
     pure function hit_test_item(local_x: length) -> int {
         if (root.items.length <= 0 || root.cell_stride <= 0px) {
@@ -445,27 +462,49 @@ component GalleryImageStrip inherits Rectangle {
         }
     }
 
-    h_fling_timer := Timer {
-        interval: 16ms;
+    function stop_h_fling() {
+        h_fling_end_timer.running = false;
+        if (root._h_flinging) {
+            root.scroll_x = Math.clamp(root.effective_scroll_x, root.min_x, 0px);
+            root._h_flinging = false;
+        }
+        root._h_fling_v0 = 0.0;
+    }
+
+    function start_h_fling(velocity: float) {
+        if (root.min_x >= 0px || Math.abs(velocity) <= 120.0) {
+            return;
+        }
+        root._h_fling_v0 = Math.clamp(velocity, -3500.0, 3500.0);
+        root._h_fling_x0 = Math.clamp(root.scroll_x, root.min_x, 0px);
+        root.scroll_x = root._h_fling_x0;
+        root._h_dist = root._h_fling_v0 < 0.0
+            ? (root._h_fling_x0 - root.min_x) / 1px
+            : (-root._h_fling_x0) / 1px;
+        root._h_max_dist = Math.abs(root._h_fling_v0) / 5.5;
+        if (root._h_dist <= 0.0) {
+            root._h_fling_v0 = 0.0;
+            return;
+        }
+        root._h_stop_s = Math.ln(Math.abs(root._h_fling_v0) / 25.0) / 5.5;
+        if (root._h_dist < root._h_max_dist) {
+            root._h_hit_s = -Math.ln(max(0.0001, 1.0 - root._h_dist / root._h_max_dist)) / 5.5;
+            root._h_stop_s = min(root._h_stop_s, root._h_hit_s);
+        }
+        root._h_fling_t0 = animation-tick();
+        root._h_fling_duration = max(16ms, Math.ceil(root._h_stop_s * 1000.0) * 1ms);
+        root._h_flinging = true;
+        h_fling_end_timer.running = true;
+        h_fling_end_timer.restart();
+    }
+
+    // One-shot stop timer: position itself is driven on every display VSync by animation-tick().
+    h_fling_end_timer := Timer {
+        interval: root._h_fling_duration;
         running: false;
         triggered => {
-            root._now_tick = animation-tick();
-            root._fling_dt_s = Math.clamp((root._now_tick - root._h_fling_tick) / 1000ms, 0.004, 0.05);
-            root._h_fling_tick = root._now_tick;
-            root._fling_factor = Math.exp(-5.5 * root._fling_dt_s);
-            root._fling_next_x = Math.clamp(
-                root.scroll_x + (root._h_fling_v * (1.0 - root._fling_factor) / 5.5) * 1px,
-                root.min_x,
-                0px
-            );
-            root._h_fling_v = root._h_fling_v * root._fling_factor;
-            if (root._fling_next_x == root.scroll_x || Math.abs(root._h_fling_v) < 25.0) {
-                root.scroll_x = root._fling_next_x;
-                root._h_fling_v = 0.0;
-                self.running = false;
-            } else {
-                root.scroll_x = root._fling_next_x;
-            }
+            self.running = false;
+            root.stop_h_fling();
         }
     }
 
@@ -489,7 +528,7 @@ component GalleryImageStrip inherits Rectangle {
 
     // Modulo-recycled horizontal cell pool (always 8 slots even for huge burst groups).
     Rectangle {
-        x: root.scroll_x;
+        x: root.effective_scroll_x;
         y: 0px;
         width: root.content_w;
         height: root.height;
@@ -530,12 +569,12 @@ component GalleryImageStrip inherits Rectangle {
 
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                root._suppress_tap = root.v_flinging || (h_fling_timer.running && Math.abs(root._h_fling_v) > 250.0);
-                h_fling_timer.running = false;
-                root._h_fling_v = 0.0;
+                root._now_tick = animation-tick();
+                root._suppress_tap = root.v_flinging || (root._h_flinging
+                    && Math.abs(root._h_fling_v0 * Math.exp(-5.5 * max(0.0, (root._now_tick - root._h_fling_t0) / 1000ms))) > 250.0);
+                root.stop_h_fling();
                 root.vertical_drag_start(root.group_idx);
 
-                root._now_tick = animation-tick();
                 root._pointer_down = true;
                 root._drag_axis = 0;
                 root._lp_fired = false;
@@ -567,9 +606,7 @@ component GalleryImageStrip inherits Rectangle {
                             root._vx = root._vx * 0.35 + ((root._acc_dx / 1px) / (min(60.0, root._dt_ms) / 1000.0)) * 0.65;
                         }
                         if ((root._now_tick - root._last_move_tick) < 80ms && Math.abs(root._vx) > 120.0) {
-                            root._h_fling_v = Math.clamp(root._vx, -3500.0, 3500.0);
-                            root._h_fling_tick = root._now_tick;
-                            h_fling_timer.running = true;
+                            root.start_h_fling(root._vx);
                         }
                         root.vertical_drag_cancel();
                     } else if (root._drag_axis == 2) {
@@ -681,8 +718,7 @@ component GalleryImageStrip inherits Rectangle {
 
         scroll-event(e) => {
             if (root.min_x < 0px && Math.abs(e.delta-x) > Math.abs(e.delta-y) && e.delta-x != 0px) {
-                h_fling_timer.running = false;
-                root._h_fling_v = 0.0;
+                root.stop_h_fling();
                 root.scroll_x = Math.clamp(root.scroll_x + e.delta-x, root.min_x, 0px);
                 return EventResult.accept;
             }
@@ -842,20 +878,31 @@ export component SimilarImagesGallery {
 
             property <int> first_visible_idx: max(
                 0,
-                Math.floor(-gallery_scroll.content-y / self.row_stride) - 1
+                Math.floor(-self._v_fling_y / self.row_stride) - 1
             );
             property <int> last_visible_idx: min(
                 max(0, root.groups.length - 1),
-                Math.ceil((-gallery_scroll.content-y + gallery_scroll.height) / self.row_stride) + 1
+                Math.ceil((-self._v_fling_y + gallery_scroll.height) / self.row_stride) + 1
             );
 
-            // Vertical inertial fling state
-            property <float>    _v_fling_v: 0.0;
-            property <duration> _v_fling_tick: 0ms;
+            // Vertical inertial fling state (VSync-driven closed-form animation-tick())
+            property <bool>     _v_flinging: false;
+            property <length>   _v_fling_y0: 0px;
+            property <float>    _v_fling_v0: 0.0;
+            property <duration> _v_fling_t0: 0ms;
+            property <duration> _v_fling_duration: 16ms;
             property <duration> _v_now_tick: 0ms;
-            property <float>    _v_dt_s: 0.0;
-            property <float>    _v_factor: 0.0;
-            property <length>   _v_next_y: 0px;
+            property <float>    _v_stop_s: 0.0;
+            property <float>    _v_dist: 0.0;
+            property <float>    _v_max_dist: 0.0;
+            property <float>    _v_hit_s: 0.0;
+            property <length>   _v_fling_y: self._v_flinging
+                ? Math.clamp(
+                    self._v_fling_y0 + (self._v_fling_v0 * (1.0 - Math.exp(-3.2 * max(0.0, (animation-tick() - self._v_fling_t0) / 1000ms))) / 3.2) * 1px,
+                    self.v_min_y,
+                    0px
+                )
+                : gallery_scroll.content-y;
 
             // Background vertical drag state (for card headers, margins, and gaps between cards)
             property <bool>     _bg_down: false;
@@ -872,21 +919,47 @@ export component SimilarImagesGallery {
 
             property <length> _v_min_y_watch: self.v_min_y;
             changed _v_min_y_watch => {
+                if (self._v_flinging) {
+                    self.stop_v_fling();
+                }
                 gallery_scroll.content-y = Math.clamp(gallery_scroll.content-y, self.v_min_y, 0px);
             }
 
             function stop_v_fling() {
-                v_fling_timer.running = false;
-                self._v_fling_v = 0.0;
+                v_fling_end_timer.running = false;
+                if (self._v_flinging) {
+                    gallery_scroll.content-y = Math.clamp(self._v_fling_y, self.v_min_y, 0px);
+                    self._v_flinging = false;
+                }
+                self._v_fling_v0 = 0.0;
             }
 
             function start_v_fling(velocity: float) {
                 self.active_drag_group_idx = -1;
-                if (self.v_min_y < 0px && Math.abs(velocity) > 120.0) {
-                    self._v_fling_v = Math.clamp(velocity, -5500.0, 5500.0);
-                    self._v_fling_tick = animation-tick();
-                    v_fling_timer.running = true;
+                if (self.v_min_y >= 0px || Math.abs(velocity) <= 120.0) {
+                    return;
                 }
+                self._v_fling_v0 = Math.clamp(velocity, -5500.0, 5500.0);
+                self._v_fling_y0 = Math.clamp(gallery_scroll.content-y, self.v_min_y, 0px);
+                gallery_scroll.content-y = self._v_fling_y0;
+                self._v_dist = self._v_fling_v0 < 0.0
+                    ? (self._v_fling_y0 - self.v_min_y) / 1px
+                    : (-self._v_fling_y0) / 1px;
+                self._v_max_dist = Math.abs(self._v_fling_v0) / 3.2;
+                if (self._v_dist <= 0.0) {
+                    self._v_fling_v0 = 0.0;
+                    return;
+                }
+                self._v_stop_s = Math.ln(Math.abs(self._v_fling_v0) / 25.0) / 3.2;
+                if (self._v_dist < self._v_max_dist) {
+                    self._v_hit_s = -Math.ln(max(0.0001, 1.0 - self._v_dist / self._v_max_dist)) / 3.2;
+                    self._v_stop_s = min(self._v_stop_s, self._v_hit_s);
+                }
+                self._v_fling_t0 = animation-tick();
+                self._v_fling_duration = max(16ms, Math.ceil(self._v_stop_s * 1000.0) * 1ms);
+                self._v_flinging = true;
+                v_fling_end_timer.running = true;
+                v_fling_end_timer.restart();
             }
 
             function apply_v_delta(delta: length) {
@@ -895,31 +968,13 @@ export component SimilarImagesGallery {
                 }
             }
 
-            v_fling_timer := Timer {
-                interval: 16ms;
+            // One-shot stop timer: scroll position itself is driven on every display VSync by animation-tick().
+            v_fling_end_timer := Timer {
+                interval: gallery_container._v_fling_duration;
                 running: false;
                 triggered => {
-                    gallery_container._v_now_tick = animation-tick();
-                    gallery_container._v_dt_s = Math.clamp(
-                        (gallery_container._v_now_tick - gallery_container._v_fling_tick) / 1000ms,
-                        0.004,
-                        0.05
-                    );
-                    gallery_container._v_fling_tick = gallery_container._v_now_tick;
-                    gallery_container._v_factor = Math.exp(-3.2 * gallery_container._v_dt_s);
-                    gallery_container._v_next_y = Math.clamp(
-                        gallery_scroll.content-y + (gallery_container._v_fling_v * (1.0 - gallery_container._v_factor) / 3.2) * 1px,
-                        gallery_container.v_min_y,
-                        0px
-                    );
-                    gallery_container._v_fling_v = gallery_container._v_fling_v * gallery_container._v_factor;
-                    if (gallery_container._v_next_y == gallery_scroll.content-y || Math.abs(gallery_container._v_fling_v) < 25.0) {
-                        gallery_scroll.content-y = gallery_container._v_next_y;
-                        gallery_container._v_fling_v = 0.0;
-                        self.running = false;
-                    } else {
-                        gallery_scroll.content-y = gallery_container._v_next_y;
-                    }
+                    self.running = false;
+                    gallery_container.stop_v_fling();
                 }
             }
 
@@ -1035,7 +1090,7 @@ export component SimilarImagesGallery {
                         : "";
 
                     x: 0px;
-                    y: self.group_idx * gallery_container.row_stride;
+                    y: self.group_idx * gallery_container.row_stride + (gallery_container._v_flinging ? (gallery_container._v_fling_y - gallery_scroll.content-y) : 0px);
                     width: gallery_scroll.width;
                     height: gallery_container.row_stride;
                     background: transparent;
@@ -1082,7 +1137,7 @@ export component SimilarImagesGallery {
 
                                 ignore_btn := GroupIgnoreBtn {
                                     group_idx:  slot_card.group_idx;
-                                    v_flinging: v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
+                                    v_flinging: gallery_container._v_flinging;
                                     x: compare_btn.x - self.width - 8px;
                                     y: (parent.height - self.height) / 2;
                                     vertical_drag_start(gi) => {
@@ -1106,7 +1161,7 @@ export component SimilarImagesGallery {
 
                                 compare_btn := GroupCompareBtn {
                                     group_idx:  slot_card.group_idx;
-                                    v_flinging: v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
+                                    v_flinging: gallery_container._v_flinging;
                                     x: parent.width - self.width - 2px;
                                     y: (parent.height - self.height) / 2;
                                     vertical_drag_start(gi) => {
@@ -1133,7 +1188,7 @@ export component SimilarImagesGallery {
                                 items:           root.groups[slot_card.group_idx].items;
                                 group_idx:       slot_card.group_idx;
                                 first_item_path: slot_card._first_item_path;
-                                v_flinging:      v_fling_timer.running && Math.abs(gallery_container._v_fling_v) > 250.0;
+                                v_flinging:      gallery_container._v_flinging;
                                 vertical_drag_start(gi) => {
                                     gallery_container.stop_v_fling();
                                     gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
@@ -1160,6 +1215,29 @@ export component SimilarImagesGallery {
                             }
                         }
                     }
+                }
+            }
+
+            VerticalScrollbar {
+                x: parent.width - self.width;
+                y: 0px;
+                height: parent.height;
+                z: 10;
+                viewport_height: gallery_scroll.height;
+                content_height: gallery_scroll.content-height;
+                content_y: gallery_container._v_fling_y;
+                top_inset: 6px;
+                bottom_inset: 82px;
+                gutter_width: 12px;
+                enabled: !AppState.compare_visible;
+                scrolling: gallery_container._v_flinging;
+                drag_started => {
+                    gallery_container.stop_v_fling();
+                    gallery_container.active_drag_group_idx = -1;
+                    gallery_scroll.scroll-to({ x: 0px, y: -gallery_scroll.content-y }, ScrollBehavior.instant);
+                }
+                scroll_to_y(new_y) => {
+                    gallery_scroll.content-y = Math.clamp(new_y, gallery_container.v_min_y, 0px);
                 }
             }
         }
