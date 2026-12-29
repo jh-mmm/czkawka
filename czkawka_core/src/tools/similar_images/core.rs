@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+use crate::common::scope_timer::ScopeTimer;
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use image_hasher::{FilterType, HashAlg, HasherConfig};
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, error};
@@ -54,12 +54,12 @@ impl SimilarImages {
         }
     }
 
-    #[fun_time(message = "check_for_similar_images", level = "debug")]
     pub(crate) fn check_for_similar_images(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_for_similar_images");
         let result = DirTraversalBuilder::new()
             .group_by(inode)
             .stop_flag(stop_flag)
@@ -121,7 +121,6 @@ impl SimilarImages {
         }
     }
 
-    #[fun_time(message = "hash_images_load_cache", level = "debug")]
     fn hash_images_load_cache(
         &mut self,
     ) -> (
@@ -130,6 +129,7 @@ impl SimilarImages {
         BTreeMap<String, ImagesEntry>,
         bool,
     ) {
+        let _timer = ScopeTimer::debug("hash_images_load_cache");
         load_and_split_cache_generalized_by_path_with_removed(
             &get_similar_images_cache_file_with_dct(
                 self.get_params().hash_size,
@@ -143,8 +143,8 @@ impl SimilarImages {
         )
     }
 
-    #[fun_time(message = "save_to_cache", level = "debug")]
     fn save_to_cache(&mut self, vec_file_entry: &[ImagesEntry], loaded_hash_map: BTreeMap<String, ImagesEntry>) {
+        let _timer = ScopeTimer::debug("save_to_cache");
         save_and_connect_cache_generalized_by_path(
             &get_similar_images_cache_file_with_dct(
                 self.get_params().hash_size,
@@ -159,12 +159,12 @@ impl SimilarImages {
         );
     }
 
-    #[fun_time(message = "hash_images", level = "debug")]
     pub(crate) fn hash_images(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("hash_images");
         if self.images_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -526,13 +526,13 @@ impl SimilarImages {
     }
 
     // Split hash IDs into base query IDs, indexed target IDs, and multi-image parent flags.
-    #[fun_time(message = "split_hashes", level = "debug")]
     fn split_hashes_by_id(
         &self,
         hashes_by_id: &[ImHash],
         entries_by_id: &[Vec<ImagesEntry>],
         tolerance: u32,
     ) -> (Vec<u32>, Vec<u32>, Vec<bool>) {
+        let _timer = ScopeTimer::debug("split_hashes");
         let n = entries_by_id.len();
         assert!(
             n < u32::MAX as usize,
@@ -607,7 +607,6 @@ impl SimilarImages {
         (base_ids, indexed_ids, is_multi_image)
     }
 
-    #[fun_time(message = "collect_hash_compare_result", level = "debug")]
     fn collect_hash_compare_result_by_id(
         hashes_by_id: &[ImHash],
         parent_children_count: &[u32],
@@ -618,6 +617,7 @@ impl SimilarImages {
         collected_similar_images: &mut Vec<Vec<ImagesEntry>>,
         tolerance: u32,
     ) {
+        let _timer = ScopeTimer::debug("collect_hash_compare_result");
         let mut parent_to_group_idx: Vec<usize> = vec![usize::MAX; entries_by_id.len()];
         let mut group_hash_ids: Vec<u32> = Vec::new();
         let mut entry_hash_ids: Vec<Vec<u32>> = Vec::new();
@@ -752,7 +752,6 @@ impl SimilarImages {
         }
     }
 
-    #[fun_time(message = "compare_hashes_with_non_zero_tolerance", level = "debug")]
     fn compare_hashes_with_non_zero_tolerance(
         &mut self,
         hashes_by_id: &[ImHash],
@@ -762,6 +761,7 @@ impl SimilarImages {
         stop_flag: &Arc<AtomicBool>,
         tolerance: u32,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("compare_hashes_with_non_zero_tolerance");
         let (base_ids, indexed_ids, is_multi_image) = self.split_hashes_by_id(hashes_by_id, entries_by_id, tolerance);
         let search_index = HashSearchIndex::build(hashes_by_id, &indexed_ids, tolerance);
 
@@ -1093,12 +1093,12 @@ impl SimilarImages {
         }
     }
 
-    #[fun_time(message = "find_similar_hashes", level = "debug")]
     pub(crate) fn find_similar_hashes(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("find_similar_hashes");
         if self.image_hashes.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -1198,8 +1198,8 @@ impl SimilarImages {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "exclude_items_with_same_size", level = "debug")]
     fn exclude_items_with_same_size(&mut self) {
+        let _timer = ScopeTimer::debug("exclude_items_with_same_size");
         if !self.get_params().exclude_images_with_same_size {
             return;
         }
@@ -1231,8 +1231,8 @@ impl SimilarImages {
         }
     }
 
-    #[fun_time(message = "exclude_items_with_same_resolution", level = "debug")]
     fn exclude_items_with_same_resolution(&mut self) {
+        let _timer = ScopeTimer::debug("exclude_items_with_same_resolution");
         if !self.get_params().exclude_images_with_same_resolution {
             return;
         }
@@ -1521,8 +1521,8 @@ impl SimilarImages {
         self.similar_vectors = result_groups;
     }
 
-    #[fun_time(message = "remove_multiple_records_from_reference_folders", level = "debug")]
     fn remove_multiple_records_from_reference_folders(&mut self) {
+        let _timer = ScopeTimer::debug("remove_multiple_records_from_reference_folders");
         if !self.common_data.use_reference_folders {
             return;
         }
@@ -3066,6 +3066,60 @@ mod tests {
             hash_signature: 0,
         }
     }
+
+    #[test]
+    fn test_merge_overlapping_groups_reselect_avoids_outlier_tie() {
+        let mut params = get_default_parameters();
+        params.max_difference = 4;
+        let mut si = SimilarImages::new(params);
+
+        // Cluster 1 [A, B, C, D] and Cluster 2 [A, Z, X, Y] both have length 4 and share anchor A.
+        // d(A, Z) = 6 > 4 refuses the merge, so A stays in Cluster 1 and Cluster 2 must re-select
+        // an anchor from [Z, X, Y] where d(X, Y) = 2, d(Z, X) = 6, d(Z, Y) = 6.
+        // All three tie on max_d = 6, so the old selector picked Z and dropped [X, Y].
+        let p_a = PathBuf::from("a.png");
+        let p_b = PathBuf::from("b.png");
+        let p_c = PathBuf::from("c.png");
+        let p_d = PathBuf::from("d.png");
+        let p_z = PathBuf::from("z.png");
+        let p_x = PathBuf::from("x.png");
+        let p_y = PathBuf::from("y.png");
+
+        let h_zero = vec![0u8; 8];
+        let h_x = vec![0b0000_0000u8, 0, 0, 0, 0, 0, 0, 0];
+        let h_y = vec![0b0000_0011u8, 0, 0, 0, 0, 0, 0, 0]; // d(x, y) = 2
+        let h_z = vec![0b1111_1001u8, 0, 0, 0, 0, 0, 0, 0]; // d(z, x) = 6, d(z, y) = 6
+
+        si.insert_group_hash(&p_a, &h_zero);
+        si.insert_group_hash(&p_b, &h_zero);
+        si.insert_group_hash(&p_c, &h_zero);
+        si.insert_group_hash(&p_d, &h_zero);
+        si.insert_group_hash(&p_z, &h_z);
+        si.insert_group_hash(&p_x, &h_x);
+        si.insert_group_hash(&p_y, &h_y);
+
+        let mk = |p: &PathBuf, diff: u32| ImagesEntry {
+            path: p.clone(),
+            difference: diff,
+            ..create_random_file_entry(vec![], "tmp")
+        };
+
+        si.similar_vectors = vec![
+            vec![mk(&p_a, 0), mk(&p_b, 0), mk(&p_c, 0), mk(&p_d, 0)],
+            vec![mk(&p_a, 0), mk(&p_z, 6), mk(&p_x, 0), mk(&p_y, 2)],
+        ];
+
+        si.merge_overlapping_groups();
+
+        let xy_group = si
+            .similar_vectors
+            .iter()
+            .find(|g| g.iter().any(|e| e.path == p_x))
+            .expect("valid pair [x, y] must survive anchor reselection");
+        let paths: Vec<_> = xy_group.iter().map(|e| e.path.clone()).collect();
+        assert!(paths.contains(&p_x) && paths.contains(&p_y));
+        assert!(!paths.contains(&p_z));
+    }
 }
 
 #[cfg(test)]
@@ -3134,59 +3188,5 @@ mod connect_results_tests {
 
         let c = vec![vec![0xFFu8; 16], vec![0x01u8; 8]];
         assert_eq!(super::super::min_symmetric_hash_distance(&a, &c), 8);
-    }
-
-    #[test]
-    fn test_merge_overlapping_groups_reselect_avoids_outlier_tie() {
-        let mut params = get_default_parameters();
-        params.max_difference = 4;
-        let mut si = SimilarImages::new(params);
-
-        // Cluster 1 [A, B, C, D] and Cluster 2 [A, Z, X, Y] both have length 4 and share anchor A.
-        // d(A, Z) = 6 > 4 refuses the merge, so A stays in Cluster 1 and Cluster 2 must re-select
-        // an anchor from [Z, X, Y] where d(X, Y) = 2, d(Z, X) = 6, d(Z, Y) = 6.
-        // All three tie on max_d = 6, so the old selector picked Z and dropped [X, Y].
-        let p_a = PathBuf::from("a.png");
-        let p_b = PathBuf::from("b.png");
-        let p_c = PathBuf::from("c.png");
-        let p_d = PathBuf::from("d.png");
-        let p_z = PathBuf::from("z.png");
-        let p_x = PathBuf::from("x.png");
-        let p_y = PathBuf::from("y.png");
-
-        let h_zero = vec![0u8; 8];
-        let h_x = vec![0b0000_0000u8, 0, 0, 0, 0, 0, 0, 0];
-        let h_y = vec![0b0000_0011u8, 0, 0, 0, 0, 0, 0, 0]; // d(x, y) = 2
-        let h_z = vec![0b1111_1001u8, 0, 0, 0, 0, 0, 0, 0]; // d(z, x) = 6, d(z, y) = 6
-
-        si.insert_group_hash(&p_a, &h_zero);
-        si.insert_group_hash(&p_b, &h_zero);
-        si.insert_group_hash(&p_c, &h_zero);
-        si.insert_group_hash(&p_d, &h_zero);
-        si.insert_group_hash(&p_z, &h_z);
-        si.insert_group_hash(&p_x, &h_x);
-        si.insert_group_hash(&p_y, &h_y);
-
-        let mk = |p: &PathBuf, diff: u32| ImagesEntry {
-            path: p.clone(),
-            difference: diff,
-            ..create_random_file_entry(vec![], "tmp")
-        };
-
-        si.similar_vectors = vec![
-            vec![mk(&p_a, 0), mk(&p_b, 0), mk(&p_c, 0), mk(&p_d, 0)],
-            vec![mk(&p_a, 0), mk(&p_z, 6), mk(&p_x, 0), mk(&p_y, 2)],
-        ];
-
-        si.merge_overlapping_groups();
-
-        let xy_group = si
-            .similar_vectors
-            .iter()
-            .find(|g| g.iter().any(|e| e.path == p_x))
-            .expect("valid pair [x, y] must survive anchor reselection");
-        let paths: Vec<_> = xy_group.iter().map(|e| e.path.clone()).collect();
-        assert!(paths.contains(&p_x) && paths.contains(&p_y));
-        assert!(!paths.contains(&p_z));
     }
 }

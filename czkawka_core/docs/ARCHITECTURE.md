@@ -370,7 +370,6 @@ Tools that support reference directories: `Duplicate`, `SameMusic`,
 | `i18n-embed` + `rust-embed` | Fluent translations |
 | `trash` | Move-to-trash |
 | `directories` | Config/cache path |
-| `fun_time` | `#[fun_time]` timing attribute |
 | `similario_core` | Video similarity (sibling path-dependency; replaced `vid_dup_finder_lib`) |
 
 Optional (behind features):
